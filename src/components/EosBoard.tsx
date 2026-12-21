@@ -70,6 +70,8 @@ export const EosBoard: React.FC<EosBoardProps> = ({
   blurred = false,
 }) => {
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const handledByPointerRef = useRef<{ pieceId: string; shouldSkipClick: boolean } | null>(null);
+  const lastDragEndMsRef = useRef<number>(0);
   const [hoveredMoveKey, setHoveredMoveKey] = useState<number | null>(null);
   const [dragState, setDragState] = useState<{
     pieceId: string;
@@ -192,22 +194,47 @@ export const EosBoard: React.FC<EosBoardProps> = ({
     return bestKey;
   };
 
+  const tryDeselect = () => {
+    if (!interactive || !onDeselect) return;
+    if (performance.now() - lastDragEndMsRef.current < 120) return;
+    onDeselect();
+  };
+
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     if (!dragState) return;
     const pt = clientToSvg(e.clientX, e.clientY);
     if (!pt) return;
     const moved =
-      dragState.moved || Math.hypot(pt.x - dragState.startX, pt.y - dragState.startY) > 6;
+      dragState.moved || Math.hypot(pt.x - dragState.startX, pt.y - dragState.startY) > 7;
+    if (moved && !dragState.moved) {
+      try {
+        svgRef.current?.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore if pointer capture is unsupported
+      }
+    }
     setDragState((prev) => (prev ? { ...prev, x: pt.x, y: pt.y, moved } : null));
     const snap = findNearestLegalSpot(pt.x, pt.y);
     setHoveredMoveKey(snap);
   };
 
-  const handlePointerUp = () => {
+  const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
     if (!dragState) return;
-    if (dragState.moved && onMoveToSpot) {
-      const snap = findNearestLegalSpot(dragState.x, dragState.y);
-      if (snap !== null && (attackKeys.has(snap) || advanceKeys.has(snap))) {
+    if (dragState.moved) {
+      try {
+        svgRef.current?.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      if (handledByPointerRef.current?.pieceId === dragState.pieceId) {
+        handledByPointerRef.current.shouldSkipClick = true;
+      }
+      lastDragEndMsRef.current = performance.now();
+      const pt = clientToSvg(e.clientX, e.clientY);
+      const dropX = pt ? pt.x : dragState.x;
+      const dropY = pt ? pt.y : dragState.y;
+      const snap = findNearestLegalSpot(dropX, dropY);
+      if (onMoveToSpot && snap !== null && (attackKeys.has(snap) || advanceKeys.has(snap))) {
         onMoveToSpot(snap);
       }
     }
@@ -233,10 +260,13 @@ export const EosBoard: React.FC<EosBoardProps> = ({
       }}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerUp}
+      onPointerCancel={() => {
+        setDragState(null);
+        setHoveredMoveKey(null);
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget && interactive && onDeselect) {
-          onDeselect();
+        if (e.target === e.currentTarget) {
+          tryDeselect();
         }
       }}
     >
@@ -286,9 +316,7 @@ export const EosBoard: React.FC<EosBoardProps> = ({
         fill="url(#eosFeltGrad)"
         stroke="rgba(255,255,255,0.12)"
         strokeWidth="1"
-        onClick={() => {
-          if (interactive && onDeselect) onDeselect();
-        }}
+        onClick={tryDeselect}
       />
 
       {/* Coordinate labels */}
@@ -351,8 +379,8 @@ export const EosBoard: React.FC<EosBoardProps> = ({
               if (canClickMove && onMoveToSpot) {
                 setHoveredMoveKey(null);
                 onMoveToSpot(spot.key);
-              } else if (!occupant && onDeselect) {
-                onDeselect();
+              } else if (!occupant) {
+                tryDeselect();
               }
             }}
           >
@@ -481,14 +509,20 @@ export const EosBoard: React.FC<EosBoardProps> = ({
               transform: `translate(${x}px, ${y}px)`,
               cursor: isDraggingThis ? 'grabbing' : isClickable ? 'pointer' : 'default',
               pointerEvents: isDraggingThis ? 'none' : 'auto',
+              touchAction: interactive && isOwnTurnPiece && !isCapturable ? 'none' : 'manipulation',
             }}
             onPointerDown={(e) => {
               if (!interactive || !isOwnTurnPiece || isCapturable) return;
               const pt = clientToSvg(e.clientX, e.clientY);
               if (!pt) return;
-              if (onSelectPiece && piece.id !== selectedPieceId) {
+              const wasAlreadySelected = piece.id === selectedPieceId;
+              if (onSelectPiece && !wasAlreadySelected) {
                 onSelectPiece(piece.id);
               }
+              handledByPointerRef.current = {
+                pieceId: piece.id,
+                shouldSkipClick: !wasAlreadySelected,
+              };
               setDragState({
                 pieceId: piece.id,
                 x: basePt.x,
@@ -502,8 +536,14 @@ export const EosBoard: React.FC<EosBoardProps> = ({
               e.stopPropagation();
               if (!interactive) return;
               if (isCapturable && onCaptureTarget) {
+                handledByPointerRef.current = null;
                 onCaptureTarget(piece.id);
               } else if (isOwnTurnPiece && onSelectPiece) {
+                const hp = handledByPointerRef.current;
+                handledByPointerRef.current = null;
+                if (hp && hp.pieceId === piece.id && hp.shouldSkipClick) {
+                  return;
+                }
                 onSelectPiece(piece.id);
               }
             }}
