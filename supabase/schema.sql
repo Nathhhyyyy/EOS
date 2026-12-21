@@ -60,3 +60,47 @@ create policy "Authenticated users update matches" on public.online_matches for 
 -- Enable Realtime on tournaments and online_matches
 alter publication supabase_realtime add table public.tournaments;
 alter publication supabase_realtime add table public.online_matches;
+
+-- Auto-create profile row on signup (works even when email confirmation is enabled)
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  insert into public.profiles (id, username, first_name, last_name, country, avatar_id, rating)
+  values (
+    new.id,
+    coalesce(nullif(trim(new.raw_user_meta_data->>'username'), ''), 'player_' || left(new.id::text, 6)),
+    coalesce(new.raw_user_meta_data->>'first_name', ''),
+    coalesce(new.raw_user_meta_data->>'last_name', ''),
+    coalesce(nullif(new.raw_user_meta_data->>'country', ''), 'Philippines'),
+    coalesce((new.raw_user_meta_data->>'avatar_id')::int, 0),
+    1200
+  )
+  on conflict (id) do nothing;
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute procedure public.handle_new_user();
+
+-- Resolve username -> email during login without exposing emails publicly
+create or replace function public.get_email_by_username(lookup_username text)
+returns text
+language sql
+security definer
+set search_path = public, auth
+as $$
+  select u.email
+  from public.profiles p
+  join auth.users u on u.id = p.id
+  where lower(p.username) = lower(trim(lookup_username))
+  limit 1;
+$$;
+
+grant execute on function public.get_email_by_username(text) to anon, authenticated;

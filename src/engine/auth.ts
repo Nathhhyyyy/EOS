@@ -113,11 +113,34 @@ export async function restoreSessionAsync(): Promise<UserAccount | null> {
     const { data } = await supabase.auth.getSession();
     const user = data.session?.user;
     if (!user) return null;
-    const { data: prof } = await supabase
+    let { data: prof } = await supabase
       .from('profiles')
       .select('*')
       .eq('id', user.id)
-      .single();
+      .maybeSingle();
+
+    if (!prof) {
+      const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
+      const fallbackUsername =
+        typeof meta.username === 'string' && meta.username.trim()
+          ? meta.username.trim()
+          : `player_${user.id.slice(0, 6)}`;
+      const { data: inserted } = await supabase
+        .from('profiles')
+        .upsert({
+          id: user.id,
+          username: fallbackUsername,
+          first_name: typeof meta.first_name === 'string' ? meta.first_name : fallbackUsername,
+          last_name: typeof meta.last_name === 'string' ? meta.last_name : '',
+          country: typeof meta.country === 'string' ? meta.country : 'Philippines',
+          avatar_id: typeof meta.avatar_id === 'number' ? meta.avatar_id : 0,
+          rating: 1200,
+        })
+        .select('*')
+        .single();
+      prof = inserted;
+    }
+
     if (!prof) return null;
     return {
       id: prof.id,
@@ -165,34 +188,57 @@ export async function registerAccountAsync(input: {
   }
 
   if (isOnlineConfigured && supabase) {
+    const { data: existingProf } = await supabase
+      .from('profiles')
+      .select('id')
+      .ilike('username', username)
+      .maybeSingle();
+    if (existingProf) {
+      return { ok: false, error: 'Username is already taken.' };
+    }
+
+    const firstNameVal = input.firstName.trim() || username;
+    const lastNameVal = input.lastName.trim();
+    const countryVal = input.country || 'Philippines';
+
     const { data, error } = await supabase.auth.signUp({
       email,
       password: input.password,
-      options: { data: { username } },
+      options: {
+        data: {
+          username,
+          first_name: firstNameVal,
+          last_name: lastNameVal,
+          country: countryVal,
+          avatar_id: input.avatarId,
+        },
+      },
     });
     if (error) return { ok: false, error: error.message };
     if (!data.user) {
       return { ok: false, error: 'Sign up did not return a user session.' };
     }
 
-    const { error: profErr } = await supabase.from('profiles').upsert({
-      id: data.user.id,
-      username,
-      first_name: input.firstName.trim() || username,
-      last_name: input.lastName.trim(),
-      country: input.country || 'Philippines',
-      avatar_id: input.avatarId,
-      rating: 1200,
-    });
-    if (profErr) return { ok: false, error: profErr.message };
+    if (data.session) {
+      const { error: profErr } = await supabase.from('profiles').upsert({
+        id: data.user.id,
+        username,
+        first_name: firstNameVal,
+        last_name: lastNameVal,
+        country: countryVal,
+        avatar_id: input.avatarId,
+        rating: 1200,
+      });
+      if (profErr) return { ok: false, error: profErr.message };
+    }
 
     const account: UserAccount = {
       id: data.user.id,
       username,
-      firstName: input.firstName.trim() || username,
-      lastName: input.lastName.trim(),
+      firstName: firstNameVal,
+      lastName: lastNameVal,
       email,
-      country: input.country || 'Philippines',
+      country: countryVal,
       avatarId: input.avatarId,
       rating: 1200,
       gamesPlayed: 0,
@@ -205,7 +251,9 @@ export async function registerAccountAsync(input: {
     return {
       ok: true,
       account,
-      notice: data.session ? undefined : 'Account created! Check your email if confirmation is enabled.',
+      notice: data.session
+        ? undefined
+        : 'Account created! Check your email inbox to confirm your address before signing in.',
     };
   }
 
@@ -250,7 +298,16 @@ export async function loginAccountAsync(
   }
 
   if (isOnlineConfigured && supabase) {
-    const emailToUse = key.includes('@') ? key : `${key}@eos.invalid`;
+    let emailToUse = key;
+    if (!key.includes('@')) {
+      const { data: resolvedEmail } = await supabase.rpc('get_email_by_username', {
+        lookup_username: key,
+      });
+      if (!resolvedEmail || typeof resolvedEmail !== 'string') {
+        return { ok: false, error: 'Username not found. Try signing in with your email.' };
+      }
+      emailToUse = resolvedEmail;
+    }
     const { data, error } = await supabase.auth.signInWithPassword({
       email: emailToUse,
       password,
