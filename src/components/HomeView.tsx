@@ -18,6 +18,7 @@ import { OnlineRoom } from '../engine/onlineRooms';
 import { TournamentEvent } from '../engine/tournaments';
 import { isOnlineConfigured } from '../lib/supabase';
 import { BotAvatar } from './BotAvatar';
+import { EosEmblem } from './EosEmblem';
 import { PieceStyle } from './PieceArt';
 import { MiniPieceToken } from './RulesPanel';
 
@@ -151,8 +152,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '5px',
-                  padding: '4px 10px',
+                  gap: '6px',
+                  padding: '4px 10px 4px 6px',
                   borderRadius: '999px',
                   background: 'var(--gold-soft)',
                   border: '1px solid var(--border-strong)',
@@ -161,6 +162,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   color: 'var(--emerald-bright)',
                 }}
               >
+                <EosEmblem size={18} />
                 <Globe size={12} /> {isOnlineConfigured ? 'Global Online' : 'Live Lobby'}
               </span>
 

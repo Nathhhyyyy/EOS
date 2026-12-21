@@ -1,31 +1,22 @@
 import React from 'react';
 
 export const EosEmblem: React.FC<{ size?: number }> = ({ size = 40 }) => (
-  <svg
+  <img
+    src="/eos-logo.png"
+    alt="EOS Philippine Chess logo"
     width={size}
     height={size}
-    viewBox="0 0 64 64"
-    aria-label="EOS Philippine Chess emblem"
-    style={{ flexShrink: 0 }}
-  >
-    <circle cx="32" cy="32" r="30" fill="#18274a" stroke="#e8b62c" strokeWidth="2.5" />
-    <path d="M 32 2 A 30 30 0 0 1 62 32 L 32 32 Z" fill="#c8323b" />
-    <path d="M 32 2 A 30 30 0 0 0 2 32 L 32 32 Z" fill="#2c4fa8" />
-    <circle cx="32" cy="32" r="20" fill="#ffffff" stroke="#18274a" strokeWidth="2" />
-    <circle cx="32" cy="32" r="14" fill="#0f6a3b" />
-    <text
-      x="32"
-      y="36"
-      textAnchor="middle"
-      fill="#f8fafc"
-      fontSize="11.5"
-      fontWeight="900"
-      fontFamily="Inter, sans-serif"
-      letterSpacing="0.5"
-    >
-      EOS
-    </text>
-  </svg>
+    draggable={false}
+    style={{
+      width: size,
+      height: size,
+      objectFit: 'contain',
+      borderRadius: '999px',
+      flexShrink: 0,
+      display: 'block',
+      userSelect: 'none',
+    }}
+  />
 );
 
 export const KristelAvatar: React.FC<{ size?: number }> = ({ size = 38 }) => (

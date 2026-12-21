@@ -1,7 +1,7 @@
 {
   "name": "EOS Philippine Chess",
   "short_name": "EOS Chess",
-  "description": "Play EOS Philippine Chess online as a Guest or against Kristel AI.",
+  "description": "Play EOS Philippine Chess live online against real players or practice with AI.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#09111e",
@@ -9,9 +9,15 @@
   "orientation": "any",
   "icons": [
     {
-      "src": "/eos-icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
+      "src": "/eos-logo-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/eos-logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
       "purpose": "any maskable"
     }
   ]
