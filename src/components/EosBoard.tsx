@@ -174,8 +174,8 @@ export const EosBoard: React.FC<EosBoardProps> = ({
     if (!svg) return null;
     const rect = svg.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return null;
-    const vx = -24 + ((clientX - rect.left) / rect.width) * 752;
-    const vy = -12 + ((clientY - rect.top) / rect.height) * 586;
+    const vx = -18 + ((clientX - rect.left) / rect.width) * 742;
+    const vy = -6 + ((clientY - rect.top) / rect.height) * 574;
     return { x: vx, y: vy };
   };
 
@@ -246,7 +246,7 @@ export const EosBoard: React.FC<EosBoardProps> = ({
     <svg
       ref={svgRef}
       id="board"
-      viewBox="-24 -12 752 586"
+      viewBox="-18 -6 742 574"
       role="img"
       aria-label="EOS Philippine Chess Board"
       style={{
@@ -296,11 +296,11 @@ export const EosBoard: React.FC<EosBoardProps> = ({
 
       {/* Outer board coordinate gutter */}
       <rect
-        x="-24"
-        y="-12"
-        width="752"
-        height="586"
-        rx="18"
+        x="-18"
+        y="-6"
+        width="742"
+        height="574"
+        rx="14"
         fill="#082e1b"
         stroke="rgba(232,182,44,0.28)"
         strokeWidth="1.5"
@@ -312,7 +312,7 @@ export const EosBoard: React.FC<EosBoardProps> = ({
         y="0"
         width="708"
         height="548"
-        rx="12"
+        rx="10"
         fill="url(#eosFeltGrad)"
         stroke="rgba(255,255,255,0.12)"
         strokeWidth="1"
@@ -321,18 +321,18 @@ export const EosBoard: React.FC<EosBoardProps> = ({
 
       {/* Coordinate labels */}
       <g
-        fill="rgba(238,242,247,0.62)"
+        fill="rgba(238,242,247,0.68)"
         fontSize="10.5"
         fontWeight="700"
         fontFamily="JetBrains Mono, monospace"
       >
         {colLabels.map((c) => (
-          <text key={c.label} x={c.x} y={565} textAnchor="middle">
+          <text key={c.label} x={c.x} y={561} textAnchor="middle">
             {c.label}
           </text>
         ))}
         {rowLabels.map((r) => (
-          <text key={r.label} x={-12} y={r.y + 3.5} textAnchor="middle">
+          <text key={r.label} x={-9} y={r.y + 3.5} textAnchor="middle">
             {r.label}
           </text>
         ))}

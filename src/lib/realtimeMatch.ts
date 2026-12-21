@@ -1,11 +1,25 @@
-import { GameSnapshot } from '../engine/eos';
+import { GameSnapshot, Side } from '../engine/eos';
 import { isOnlineConfigured, supabase } from './supabase';
+
+export type LiveMatchAction =
+  | { type: 'sync' }
+  | { type: 'draw_offer'; from: Side }
+  | { type: 'draw_response'; from: Side; accepted: boolean }
+  | { type: 'undo_request'; from: Side }
+  | {
+      type: 'undo_response';
+      from: Side;
+      accepted: boolean;
+      history?: GameSnapshot[];
+    };
 
 export interface LiveMatchPayload {
   matchId: string;
   snapshot: GameSnapshot;
   clocksMs: { red: number; blue: number };
   senderClientId: string;
+  seq?: number;
+  action?: LiveMatchAction;
 }
 
 const MATCH_CHANNEL_NAME = 'eos-live-match-sync';
@@ -19,6 +33,8 @@ function extractPayload(raw: unknown, matchId: string): LiveMatchPayload | null 
       snapshot: obj.snapshot as GameSnapshot,
       clocksMs: obj.clocksMs as { red: number; blue: number },
       senderClientId: (obj.senderClientId as string) || '',
+      seq: typeof obj.seq === 'number' ? obj.seq : undefined,
+      action: obj.action as LiveMatchAction | undefined,
     };
   }
   return null;
@@ -32,14 +48,21 @@ export function subscribeToMatch(
   onRemoteUpdate: (payload: LiveMatchPayload) => void
 ): () => void {
   const cleanups: (() => void)[] = [];
+  let lastSeenSeq = -1;
+
+  const deliver = (payload: LiveMatchPayload | null) => {
+    if (!payload || payload.matchId !== matchId || payload.senderClientId === clientId) return;
+    if (typeof payload.seq === 'number') {
+      if (payload.seq <= lastSeenSeq) return;
+      lastSeenSeq = payload.seq;
+    }
+    onRemoteUpdate(payload);
+  };
 
   if (typeof BroadcastChannel !== 'undefined') {
     const bc = new BroadcastChannel(MATCH_CHANNEL_NAME);
     bc.onmessage = (ev) => {
-      const data = ev.data as LiveMatchPayload | undefined;
-      if (data && data.matchId === matchId && data.senderClientId !== clientId) {
-        onRemoteUpdate(data);
-      }
+      deliver((ev.data as LiveMatchPayload | undefined) ?? null);
     };
     cleanups.push(() => bc.close());
   }
@@ -55,8 +78,8 @@ export function subscribeToMatch(
           .eq('id', matchId)
           .maybeSingle();
         const payload = extractPayload(data?.state, matchId);
-        if (payload && payload.snapshot.moves.length > 0 && payload.senderClientId !== clientId) {
-          onRemoteUpdate(payload);
+        if (payload && payload.snapshot.moves.length > 0) {
+          deliver(payload);
         }
       } catch {
         // ignore
@@ -66,20 +89,14 @@ export function subscribeToMatch(
     const channel = sb
       .channel(`match:${matchId}`)
       .on('broadcast', { event: 'state' }, ({ payload }) => {
-        const parsed = extractPayload(payload, matchId);
-        if (parsed && parsed.senderClientId !== clientId) {
-          onRemoteUpdate(parsed);
-        }
+        deliver(extractPayload(payload, matchId));
       })
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'online_matches', filter: `id=eq.${matchId}` },
         (ev) => {
           const row = ev.new as { state?: unknown } | undefined;
-          const parsed = extractPayload(row?.state, matchId);
-          if (parsed && parsed.senderClientId !== clientId) {
-            onRemoteUpdate(parsed);
-          }
+          deliver(extractPayload(row?.state, matchId));
         }
       )
       .subscribe();
@@ -100,26 +117,31 @@ export async function publishMatchState(
   payload: LiveMatchPayload,
   meta?: { tournamentId?: string | null; redPlayerId?: string; bluePlayerId?: string }
 ): Promise<void> {
+  const stamped: LiveMatchPayload = {
+    ...payload,
+    seq: payload.seq ?? Date.now() * 100 + Math.floor(Math.random() * 100),
+  };
+
   if (typeof BroadcastChannel !== 'undefined') {
     const bc = new BroadcastChannel(MATCH_CHANNEL_NAME);
-    bc.postMessage(payload);
+    bc.postMessage(stamped);
     bc.close();
   }
 
   if (isOnlineConfigured && supabase) {
-    const existing = activeChannels.get(payload.matchId);
+    const existing = activeChannels.get(stamped.matchId);
     if (existing) {
       await existing.send({
         type: 'broadcast',
         event: 'state',
-        payload,
+        payload: stamped,
       });
     }
 
     const { data: curr } = await supabase
       .from('online_matches')
       .select('state, red_player_id, blue_player_id, tournament_id')
-      .eq('id', payload.matchId)
+      .eq('id', stamped.matchId)
       .maybeSingle();
 
     const prevState =
@@ -130,22 +152,24 @@ export async function publishMatchState(
         : undefined;
 
     const mergedRoom =
-      prevRoom && payload.snapshot.result
+      prevRoom && stamped.snapshot.result
         ? { ...prevRoom, status: 'finished' }
         : prevRoom;
 
     await supabase.from('online_matches').upsert({
-      id: payload.matchId,
+      id: stamped.matchId,
       tournament_id: meta?.tournamentId ?? curr?.tournament_id ?? null,
       red_player_id: meta?.redPlayerId ?? curr?.red_player_id ?? 'red',
       blue_player_id: meta?.bluePlayerId ?? curr?.blue_player_id ?? 'blue',
       state: {
         ...prevState,
         ...(mergedRoom ? { room: mergedRoom } : {}),
-        matchId: payload.matchId,
-        snapshot: payload.snapshot,
-        clocksMs: payload.clocksMs,
-        senderClientId: payload.senderClientId,
+        matchId: stamped.matchId,
+        snapshot: stamped.snapshot,
+        clocksMs: stamped.clocksMs,
+        senderClientId: stamped.senderClientId,
+        seq: stamped.seq,
+        action: stamped.action ?? { type: 'sync' },
       },
       updated_at: new Date().toISOString(),
     });

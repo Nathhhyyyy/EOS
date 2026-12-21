@@ -18,6 +18,8 @@ import {
   Users,
   Volume2,
   VolumeX,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { BOT_ROSTER, BotId, chooseBotPlan, getBotById } from '../engine/bots';
 import {
@@ -48,7 +50,7 @@ import {
   KRISTEL_TIERS,
   KristelLevel,
 } from '../engine/kristel';
-import { publishMatchState, subscribeToMatch } from '../lib/realtimeMatch';
+import { LiveMatchAction, publishMatchState, subscribeToMatch } from '../lib/realtimeMatch';
 import {
   playCaptureSound,
   playDangerSound,
@@ -207,20 +209,34 @@ export const PlayView: React.FC<PlayViewProps> = ({
   );
   const [muted, setMuted] = useState<boolean>(false);
   const [untimed, setUntimed] = useState<boolean>(false);
-  const [readyModalOpen, setReadyModalOpen] = useState<boolean>(true);
-  const [gameStarted, setGameStarted] = useState<boolean>(false);
+  const [gameStarted, setGameStarted] = useState<boolean>(true);
+  const [boardZoomed, setBoardZoomed] = useState<boolean>(false);
   const [clocksMs, setClocksMs] = useState<{ red: number; blue: number }>({
     red: (activeTournamentMatch?.minutes ?? 10) * 60 * 1000,
     blue: (activeTournamentMatch?.minutes ?? 10) * 60 * 1000,
   });
   const [activeTab, setActiveTab] = useState<'moves' | 'match' | 'rules'>('moves');
-  const [confirmDraw, setConfirmDraw] = useState<boolean>(false);
+  const [pendingDrawOffer, setPendingDrawOffer] = useState<{ from: Side } | null>(null);
+  const [pendingUndoRequest, setPendingUndoRequest] = useState<{ from: Side } | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [confirmResign, setConfirmResign] = useState<boolean>(false);
   const [overlayDismissed, setOverlayDismissed] = useState<boolean>(false);
   const [isBotAnimating, setIsBotAnimating] = useState<boolean>(false);
   const [captureEffects, setCaptureEffects] = useState<CaptureEffect[]>([]);
   const [focusedSpotKey, setFocusedSpotKey] = useState<number | null>(null);
   const prevThreatenedRef = useRef<string>('');
+  const noticeTimerRef = useRef<number | null>(null);
+
+  const showNotice = useCallback((msg: string) => {
+    setStatusNotice(msg);
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = window.setTimeout(() => {
+      setStatusNotice(null);
+      noticeTimerRef.current = null;
+    }, 4000);
+  }, []);
 
   const triggerCaptureFx = useCallback(
     (spotKey: number, points: number, side: Side) => {
@@ -236,8 +252,13 @@ export const PlayView: React.FC<PlayViewProps> = ({
   const sessionRef = useRef<number>(1);
   const recordedSessionRef = useRef<number>(0);
   const botTimersRef = useRef<number[]>([]);
+  const actionTimersRef = useRef<number[]>([]);
   const lastTurnRef = useRef<Side>('red');
   const clientIdRef = useRef<string>(`${playerId}-${Math.random().toString(36).slice(2, 8)}`);
+  const gameStateRef = useRef<GameState>(gameState);
+  gameStateRef.current = gameState;
+  const clocksRef = useRef(clocksMs);
+  clocksRef.current = clocksMs;
 
   const activeTimeSpec = useMemo(() => {
     if (activeTournamentMatch) {
@@ -261,6 +282,10 @@ export const PlayView: React.FC<PlayViewProps> = ({
       window.clearTimeout(id);
     }
     botTimersRef.current = [];
+    for (const id of actionTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    actionTimersRef.current = [];
     setIsBotAnimating(false);
   }, []);
 
@@ -273,7 +298,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
     (
       nextMode: OpponentMode = mode,
       nextSideChoice: SideChoice = sideChoice,
-      nextNoClock: boolean = noClockPref
+      nextNoClock: boolean = noClockPref,
+      customMinutes?: number
     ) => {
       clearBotTimers();
       clearHint();
@@ -296,23 +322,21 @@ export const PlayView: React.FC<PlayViewProps> = ({
       setGameState(createInitialGameState());
       setHistoryViewIndex(null);
       lastTurnRef.current = 'red';
-      setConfirmDraw(false);
+      setPendingDrawOffer(null);
+      setPendingUndoRequest(null);
+      setStatusNotice(null);
       setConfirmResign(false);
       setOverlayDismissed(false);
 
-      const baseMs = activeTimeSpec.minutes * 60 * 1000;
-      setClocksMs({ red: baseMs, blue: baseMs });
+      const mins = customMinutes ?? activeTimeSpec.minutes;
+      const baseMs = mins * 60 * 1000;
+      const nextClocks = { red: baseMs, blue: baseMs };
+      setClocksMs(nextClocks);
+      clocksRef.current = nextClocks;
 
-      if (nextNoClock && !activeTournamentMatch) {
-        setUntimed(true);
-        setReadyModalOpen(false);
-        setGameStarted(true);
-      } else {
-        setUntimed(false);
-        setReadyModalOpen(true);
-        setGameStarted(false);
-      }
-
+      const isUntimed = Boolean(nextNoClock && !activeTournamentMatch);
+      setUntimed(isUntimed);
+      setGameStarted(true);
       setActiveTab('moves');
     },
     [
@@ -331,50 +355,33 @@ export const PlayView: React.FC<PlayViewProps> = ({
       const m: OpponentMode = activeTournamentMatch.opponentBotId ? 'bot' : 'online';
       setMode(m);
       setSideChoice(activeTournamentMatch.humanSide);
-      startNewGame(m, activeTournamentMatch.humanSide, false);
+      setNoClockPref(false);
+      startNewGame(m, activeTournamentMatch.humanSide, false, activeTournamentMatch.minutes);
     } else if (quickLaunchConfig) {
       const found = TIME_PRESETS.find((p) => p.id === quickLaunchConfig.presetId) ?? TIME_PRESETS[2];
       setPresetId(found.id);
       setNoClockPref(quickLaunchConfig.untimed);
       setMode('bot');
-      setGameState(createInitialGameState());
-      setHistoryViewIndex(null);
-      const baseMs = found.minutes * 60 * 1000;
-      setClocksMs({ red: baseMs, blue: baseMs });
-      setUntimed(quickLaunchConfig.untimed);
-      setReadyModalOpen(false);
-      setGameStarted(true);
+      startNewGame('bot', sideChoice, quickLaunchConfig.untimed, found.minutes);
     } else {
       setMode(initialMode);
+      startNewGame(
+        initialMode,
+        initialMode === 'local' ? 'red' : sideChoice,
+        noClockPref
+      );
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTournamentMatch?.matchId, quickLaunchConfig?.seq]);
+  }, [activeTournamentMatch?.matchId, quickLaunchConfig?.seq, initialMode]);
 
   useEffect(() => clearBotTimers, [clearBotTimers]);
 
-  // Real-time 1v1 human online sync
-  useEffect(() => {
-    if (!isOnlineHumanMatch || !activeTournamentMatch) return;
-    return subscribeToMatch(
-      activeTournamentMatch.matchId,
-      clientIdRef.current,
-      (payload) => {
-        setReadyModalOpen(false);
-        setGameStarted(true);
-        setClocksMs(payload.clocksMs);
-        setGameState((prev) => ({
-          ...payload.snapshot,
-          history:
-            prev.turn !== payload.snapshot.turn
-              ? [...prev.history, cloneSnapshot(prev)]
-              : prev.history,
-        }));
-      }
-    );
-  }, [isOnlineHumanMatch, activeTournamentMatch]);
-
   const broadcastState = useCallback(
-    (nextState: GameState, nextClocks = clocksMs) => {
+    (
+      nextState: GameState,
+      nextClocks = clocksRef.current,
+      action: LiveMatchAction = { type: 'sync' }
+    ) => {
       if (!isOnlineHumanMatch || !activeTournamentMatch) return;
       publishMatchState(
         {
@@ -382,6 +389,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
           snapshot: cloneSnapshot(nextState),
           clocksMs: nextClocks,
           senderClientId: clientIdRef.current,
+          action,
         },
         {
           tournamentId: activeTournamentMatch.isDirectOnlineRoom
@@ -392,8 +400,81 @@ export const PlayView: React.FC<PlayViewProps> = ({
         }
       ).catch(() => {});
     },
-    [isOnlineHumanMatch, activeTournamentMatch, clocksMs]
+    [isOnlineHumanMatch, activeTournamentMatch]
   );
+
+  // Real-time 1v1 human online sync
+  useEffect(() => {
+    if (!isOnlineHumanMatch || !activeTournamentMatch) return;
+    return subscribeToMatch(
+      activeTournamentMatch.matchId,
+      clientIdRef.current,
+      (payload) => {
+        setGameStarted(true);
+
+        if (payload.action?.type === 'draw_offer') {
+          setPendingDrawOffer({ from: payload.action.from });
+          showNotice(`${activeTournamentMatch.opponentName} offered a Draw.`);
+          return;
+        }
+        if (payload.action?.type === 'draw_response') {
+          setPendingDrawOffer(null);
+          if (payload.action.accepted) {
+            setClocksMs(payload.clocksMs);
+            setGameState((prev) => ({
+              ...payload.snapshot,
+              history: prev.history,
+            }));
+          } else {
+            showNotice(`${activeTournamentMatch.opponentName} declined your draw offer.`);
+          }
+          return;
+        }
+        if (payload.action?.type === 'undo_request') {
+          setPendingUndoRequest({ from: payload.action.from });
+          showNotice(`${activeTournamentMatch.opponentName} requested an Undo.`);
+          return;
+        }
+        if (payload.action?.type === 'undo_response') {
+          setPendingUndoRequest(null);
+          if (payload.action.accepted) {
+            clearHint();
+            setHistoryViewIndex(null);
+            setPendingDrawOffer(null);
+            lastTurnRef.current = payload.snapshot.turn;
+            setClocksMs(payload.clocksMs);
+            setGameState({
+              ...payload.snapshot,
+              history: payload.action.history ?? [],
+            });
+            showNotice(`${activeTournamentMatch.opponentName} accepted your Undo.`);
+          } else {
+            showNotice(`${activeTournamentMatch.opponentName} declined your undo request.`);
+          }
+          return;
+        }
+
+        setClocksMs(payload.clocksMs);
+        lastTurnRef.current = payload.snapshot.turn;
+        setGameState((prev) => {
+          const isNewRemoteAction =
+            payload.snapshot.moves.length > prev.moves.length;
+          if (isNewRemoteAction) {
+            setPendingDrawOffer(null);
+            setPendingUndoRequest(null);
+          }
+          const shouldPushHistory =
+            prev.phase === 'IDLE' && isNewRemoteAction;
+          return {
+            ...payload.snapshot,
+            history: shouldPushHistory
+              ? [...prev.history, cloneSnapshot(prev)]
+              : prev.history,
+          };
+        });
+      }
+    );
+  }, [isOnlineHumanMatch, activeTournamentMatch, showNotice, clearHint]);
 
   useEffect(() => {
     if (!gameState.result) return;
@@ -455,7 +536,14 @@ export const PlayView: React.FC<PlayViewProps> = ({
   useEffect(() => {
     const prevTurn = lastTurnRef.current;
     if (prevTurn !== gameState.turn) {
-      if (gameStarted && !untimed && !gameState.result && activeTimeSpec.increment > 0) {
+      if (
+        mode !== 'online' &&
+        gameStarted &&
+        !untimed &&
+        !gameState.result &&
+        activeTimeSpec.increment > 0 &&
+        gameState.moves.length > 0
+      ) {
         const incMs = activeTimeSpec.increment * 1000;
         setClocksMs((prev) => ({
           ...prev,
@@ -464,10 +552,11 @@ export const PlayView: React.FC<PlayViewProps> = ({
       }
       lastTurnRef.current = gameState.turn;
     }
-  }, [gameState.turn, gameStarted, untimed, gameState.result, activeTimeSpec.increment]);
+  }, [mode, gameState.turn, gameState.moves.length, gameStarted, untimed, gameState.result, activeTimeSpec.increment]);
 
   useEffect(() => {
-    if (!gameStarted || untimed || gameState.result) return;
+    // Clocks hold at full starting time until Move 1 is played
+    if (!gameStarted || untimed || gameState.result || gameState.moves.length === 0) return;
     let lastTick = performance.now();
 
     const interval = window.setInterval(() => {
@@ -480,21 +569,24 @@ export const PlayView: React.FC<PlayViewProps> = ({
         const remaining = prev[activeSide] - delta;
         if (remaining <= 0) {
           const winner = opponentOf(activeSide);
-          setGameState((gs) =>
-            gs.result
-              ? gs
-              : {
-                  ...gs,
-                  phase: 'IDLE',
-                  selectedPieceId: null,
-                  lockedPieceId: null,
-                  result: {
-                    winner,
-                    reason: 'Time',
-                    detail: `${activeSide === 'red' ? 'Red' : 'Blue'} ran out of time.`,
-                  },
-                }
-          );
+          setGameState((gs) => {
+            if (gs.result) return gs;
+            const timedOut: GameState = {
+              ...gs,
+              phase: 'IDLE',
+              selectedPieceId: null,
+              lockedPieceId: null,
+              result: {
+                winner,
+                reason: 'Time',
+                detail: `${activeSide === 'red' ? 'Red' : 'Blue'} ran out of time.`,
+              },
+            };
+            if (mode === 'online') {
+              broadcastState(timedOut, { ...prev, [activeSide]: 0 });
+            }
+            return timedOut;
+          });
           return { ...prev, [activeSide]: 0 };
         }
         return { ...prev, [activeSide]: remaining };
@@ -502,7 +594,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
     }, 100);
 
     return () => window.clearInterval(interval);
-  }, [gameStarted, untimed, gameState.result, gameState.turn]);
+  }, [gameStarted, untimed, gameState.result, gameState.turn, gameState.moves.length, mode, broadcastState]);
 
   const botSide: Side | null = mode === 'bot' ? opponentOf(humanSide) : null;
   const isBotTurn =
@@ -705,19 +797,47 @@ export const PlayView: React.FC<PlayViewProps> = ({
     [boardInteractive, clearHint, muted]
   );
 
+  const commitHumanTransition = useCallback(
+    (prev: GameState, next: GameState) => {
+      setPendingDrawOffer(null);
+      setPendingUndoRequest(null);
+      if (mode === 'online') {
+        let nextClocks = clocksRef.current;
+        if (
+          prev.turn !== next.turn &&
+          !untimed &&
+          !next.result &&
+          activeTimeSpec.increment > 0
+        ) {
+          const incMs = activeTimeSpec.increment * 1000;
+          nextClocks = {
+            ...nextClocks,
+            [prev.turn]: nextClocks[prev.turn] + incMs,
+          };
+          setClocksMs(nextClocks);
+          clocksRef.current = nextClocks;
+        }
+        lastTurnRef.current = next.turn;
+        broadcastState(next, nextClocks, { type: 'sync' });
+      }
+    },
+    [mode, untimed, activeTimeSpec.increment, broadcastState]
+  );
+
   const handleMoveToSpot = useCallback(
     (spotKey: number) => {
       if (!boardInteractive) return;
       clearHint();
       const isAdv = activeOptions.advanceKeys.has(spotKey);
       playMoveSound(muted, isAdv);
-      setGameState((prev) => {
-        const next = moveSelectedPiece(prev, spotKey);
-        broadcastState(next);
-        return next;
-      });
+      const prev = gameStateRef.current;
+      const next = moveSelectedPiece(prev, spotKey);
+      if (next !== prev) {
+        setGameState(next);
+        commitHumanTransition(prev, next);
+      }
     },
-    [boardInteractive, clearHint, activeOptions.advanceKeys, muted, broadcastState]
+    [boardInteractive, clearHint, activeOptions.advanceKeys, muted, commitHumanTransition]
   );
 
   const handleCaptureTarget = useCallback(
@@ -725,48 +845,128 @@ export const PlayView: React.FC<PlayViewProps> = ({
       if (!boardInteractive) return;
       clearHint();
       playCaptureSound(muted);
-      const tgt = gameState.pieces.find((p) => p.id === targetId);
+      const prev = gameStateRef.current;
+      const tgt = prev.pieces.find((p) => p.id === targetId);
       if (tgt) {
-        triggerCaptureFx(tgt.spotKey, PIECE_DEFS[tgt.type].points, gameState.turn);
+        triggerCaptureFx(tgt.spotKey, PIECE_DEFS[tgt.type].points, prev.turn);
       }
-      setGameState((prev) => {
-        const next = captureTargetPiece(prev, targetId);
-        broadcastState(next);
-        return next;
-      });
+      const next = captureTargetPiece(prev, targetId);
+      if (next !== prev) {
+        setGameState(next);
+        commitHumanTransition(prev, next);
+      }
     },
-    [boardInteractive, clearHint, muted, gameState.pieces, gameState.turn, triggerCaptureFx, broadcastState]
+    [boardInteractive, clearHint, muted, triggerCaptureFx, commitHumanTransition]
   );
 
   const handleEndTurnClick = () => {
-    if (!boardInteractive || !canEndTurn(gameState)) return;
-    setGameState((prev) => {
-      const next = endCurrentTurn(prev);
-      broadcastState(next);
-      return next;
-    });
+    if (!boardInteractive || !canEndTurn(gameStateRef.current)) return;
+    const prev = gameStateRef.current;
+    const next = endCurrentTurn(prev);
+    if (next !== prev) {
+      setGameState(next);
+      commitHumanTransition(prev, next);
+    }
   };
 
-  const handleUndo = useCallback(() => {
-    if (isBotAnimating || activeTournamentMatch || mode === 'online') return;
-    clearBotTimers();
-    clearHint();
-    setHistoryViewIndex(null);
-    setConfirmDraw(false);
-    setConfirmResign(false);
-    setOverlayDismissed(false);
+  const computeUndoSteps = useCallback((gs: GameState, requester: Side): number => {
+    if (gs.history.length === 0) return 0;
+    if (gs.phase !== 'IDLE') return 1;
+    if (gs.turn === requester) return Math.min(2, gs.history.length);
+    return 1;
+  }, []);
 
-    setGameState((prev) => {
-      if (prev.history.length === 0) return prev;
-      if (mode === 'bot') {
-        if (prev.phase !== 'IDLE' || prev.turn === botSide) {
-          return undoTurns(prev, 1);
+  const applyUndoRewind = useCallback(
+    (requester: Side) => {
+      clearBotTimers();
+      clearHint();
+      setHistoryViewIndex(null);
+      setPendingDrawOffer(null);
+      setPendingUndoRequest(null);
+      setConfirmResign(false);
+      setOverlayDismissed(false);
+
+      const prev = gameStateRef.current;
+      const steps = computeUndoSteps(prev, requester);
+      if (steps <= 0) return null;
+      const rewound = undoTurns(prev, steps);
+      lastTurnRef.current = rewound.turn;
+      setGameState(rewound);
+      return rewound;
+    },
+    [clearBotTimers, clearHint, computeUndoSteps]
+  );
+
+  const handleUndo = useCallback(() => {
+    const gs = gameStateRef.current;
+    if (isBotAnimating || gs.history.length === 0 || gs.result || pendingUndoRequest) return;
+
+    if (mode === 'bot') {
+      setPendingUndoRequest({ from: humanSide });
+      showNotice(`Asking ${activeBot.name} to accept Undo…`);
+      const tid = window.setTimeout(() => {
+        const rewound = applyUndoRewind(humanSide);
+        if (rewound) {
+          showNotice(`${activeBot.name} agreed to Undo.`);
         }
-        return undoTurns(prev, Math.min(2, prev.history.length));
+      }, 260);
+      actionTimersRef.current.push(tid);
+      return;
+    }
+
+    if (mode === 'local') {
+      const requester: Side = gs.phase !== 'IDLE' ? gs.turn : opponentOf(gs.turn);
+      setPendingUndoRequest({ from: requester });
+      return;
+    }
+
+    // mode === 'online'
+    setPendingUndoRequest({ from: humanSide });
+    broadcastState(gs, clocksRef.current, { type: 'undo_request', from: humanSide });
+    showNotice(`Undo request sent to ${activeTournamentMatch?.opponentName ?? 'opponent'}.`);
+  }, [
+    isBotAnimating,
+    pendingUndoRequest,
+    mode,
+    humanSide,
+    activeBot.name,
+    activeTournamentMatch?.opponentName,
+    applyUndoRewind,
+    broadcastState,
+    showNotice,
+  ]);
+
+  const handleRespondUndo = useCallback(
+    (accepted: boolean) => {
+      const req = pendingUndoRequest;
+      setPendingUndoRequest(null);
+      if (!req) return;
+
+      if (!accepted) {
+        if (mode === 'online') {
+          broadcastState(gameStateRef.current, clocksRef.current, {
+            type: 'undo_response',
+            from: humanSide,
+            accepted: false,
+          });
+        }
+        showNotice('Undo request declined.');
+        return;
       }
-      return undoTurns(prev, 1);
-    });
-  }, [isBotAnimating, activeTournamentMatch, mode, clearBotTimers, clearHint, botSide]);
+
+      const rewound = applyUndoRewind(req.from);
+      if (rewound && mode === 'online') {
+        broadcastState(rewound, clocksRef.current, {
+          type: 'undo_response',
+          from: humanSide,
+          accepted: true,
+          history: rewound.history,
+        });
+      }
+      showNotice('Undo agreed.');
+    },
+    [pendingUndoRequest, mode, humanSide, applyUndoRewind, broadcastState, showNotice]
+  );
 
   const handleCoachHint = useCallback(() => {
     if (!boardInteractive || gameState.phase !== 'IDLE' || activeTournamentMatch) return;
@@ -798,32 +998,108 @@ export const PlayView: React.FC<PlayViewProps> = ({
   }, [boardInteractive, gameState, activeTournamentMatch, hint, clearHint]);
 
   const handleDeclareDraw = () => {
-    if (gameState.result || !gameStarted) return;
-    if (!confirmDraw) {
-      setConfirmDraw(true);
-      window.setTimeout(() => setConfirmDraw(false), 4000);
+    const gs = gameStateRef.current;
+    if (gs.result || !gameStarted) return;
+
+    if (pendingDrawOffer) {
+      if (mode === 'online' && pendingDrawOffer.from === humanSide) {
+        setPendingDrawOffer(null);
+        showNotice('Draw offer withdrawn.');
+      } else if (mode === 'local') {
+        setPendingDrawOffer(null);
+      }
       return;
     }
-    clearBotTimers();
-    clearHint();
-    setHistoryViewIndex(null);
-    setConfirmDraw(false);
-    setGameState((prev) => {
+
+    if (mode === 'bot') {
+      setPendingDrawOffer({ from: humanSide });
+      showNotice(`Offering draw to ${activeBot.name}…`);
+      const tid = window.setTimeout(() => {
+        setPendingDrawOffer(null);
+        const cur = gameStateRef.current;
+        if (cur.result) return;
+        const curBotSide = opponentOf(humanSide);
+        let botPts = 0;
+        let humanPts = 0;
+        for (const p of cur.pieces) {
+          if (p.type === 'SU') continue;
+          if (p.side === curBotSide) botPts += PIECE_DEFS[p.type].points;
+          else humanPts += PIECE_DEFS[p.type].points;
+        }
+        if (cur.moves.length >= 6 && botPts <= humanPts + 1) {
+          clearBotTimers();
+          clearHint();
+          setHistoryViewIndex(null);
+          setGameState({
+            ...cur,
+            phase: 'IDLE',
+            selectedPieceId: null,
+            lockedPieceId: null,
+            result: {
+              winner: 'draw',
+              reason: 'Draw',
+              detail: `${activeBot.name} agreed to a draw.`,
+            },
+          });
+        } else {
+          showNotice(`${activeBot.name} declined your draw offer.`);
+        }
+      }, 340);
+      actionTimersRef.current.push(tid);
+      return;
+    }
+
+    if (mode === 'local') {
+      setPendingDrawOffer({ from: gs.turn });
+      return;
+    }
+
+    // mode === 'online'
+    setPendingDrawOffer({ from: humanSide });
+    broadcastState(gs, clocksRef.current, { type: 'draw_offer', from: humanSide });
+    showNotice(`Draw offer sent to ${activeTournamentMatch?.opponentName ?? 'opponent'}.`);
+  };
+
+  const handleRespondDraw = useCallback(
+    (accepted: boolean) => {
+      setPendingDrawOffer(null);
+      if (!accepted) {
+        if (mode === 'online') {
+          broadcastState(gameStateRef.current, clocksRef.current, {
+            type: 'draw_response',
+            from: humanSide,
+            accepted: false,
+          });
+        }
+        showNotice('Draw offer declined.');
+        return;
+      }
+
+      clearBotTimers();
+      clearHint();
+      setHistoryViewIndex(null);
       const next: GameState = {
-        ...prev,
+        ...gameStateRef.current,
         phase: 'IDLE',
         selectedPieceId: null,
         lockedPieceId: null,
         result: {
           winner: 'draw',
           reason: 'Draw',
-          detail: 'Game ended in a draw.',
+          detail: 'Draw agreed by both players.',
         },
       };
-      broadcastState(next);
-      return next;
-    });
-  };
+      setGameState(next);
+      if (mode === 'online') {
+        broadcastState(next, clocksRef.current, {
+          type: 'draw_response',
+          from: humanSide,
+          accepted: true,
+        });
+      }
+    },
+    [mode, humanSide, broadcastState, showNotice, clearBotTimers, clearHint]
+  );
 
   const handleResign = () => {
     if (gameState.result || !gameStarted) return;
@@ -835,24 +1111,26 @@ export const PlayView: React.FC<PlayViewProps> = ({
     clearBotTimers();
     clearHint();
     setHistoryViewIndex(null);
+    setPendingDrawOffer(null);
+    setPendingUndoRequest(null);
     setConfirmResign(false);
     const losingSide: Side = mode === 'local' ? gameState.turn : humanSide;
     const winner = opponentOf(losingSide);
-    setGameState((prev) => {
-      const next: GameState = {
-        ...prev,
-        phase: 'IDLE',
-        selectedPieceId: null,
-        lockedPieceId: null,
-        result: {
-          winner,
-          reason: 'Resignation',
-          detail: `${losingSide === 'red' ? 'Red' : 'Blue'} resigned.`,
-        },
-      };
-      broadcastState(next);
-      return next;
-    });
+    const next: GameState = {
+      ...gameStateRef.current,
+      phase: 'IDLE',
+      selectedPieceId: null,
+      lockedPieceId: null,
+      result: {
+        winner,
+        reason: 'Resignation',
+        detail: `${losingSide === 'red' ? 'Red' : 'Blue'} resigned.`,
+      },
+    };
+    setGameState(next);
+    if (mode === 'online') {
+      broadcastState(next, clocksRef.current, { type: 'sync' });
+    }
   };
 
   useEffect(() => {
@@ -995,7 +1273,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
     return (
       <div
-        className="eos-glass"
+        className="eos-glass eos-hud-bar"
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -1072,12 +1350,130 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
   const statusLine = isReviewingHistory
     ? `Viewing move ${historyViewIndex! + 1} of ${gameState.history.length}`
-    : isWaitingForRemote
-      ? `Waiting for ${activeTournamentMatch?.opponentName ?? 'opponent'}…`
-      : hintText ?? getStatusMessage(gameState, isBotTurn || isBotAnimating, activeBot.name);
+    : statusNotice
+      ? statusNotice
+      : gameState.moves.length === 0 && !gameState.result
+        ? mode === 'online'
+          ? humanSide === 'red'
+            ? 'Match ready · Make your opening move (Red).'
+            : `Match ready · Waiting for ${activeTournamentMatch?.opponentName ?? 'Red'} to open…`
+          : mode === 'bot' && humanSide === 'blue'
+            ? `Match ready · ${activeBot.name} opens as Red…`
+            : 'Match ready · Red makes the opening move (clock starts on Move 1).'
+        : isWaitingForRemote
+          ? `Waiting for ${activeTournamentMatch?.opponentName ?? 'opponent'}…`
+          : hintText ?? getStatusMessage(gameState, isBotTurn || isBotAnimating, activeBot.name);
+
+  const canRespondDraw =
+    Boolean(pendingDrawOffer) &&
+    !gameState.result &&
+    (mode === 'local' || (mode === 'online' && pendingDrawOffer?.from !== humanSide));
+
+  const canRespondUndo =
+    Boolean(pendingUndoRequest) &&
+    !gameState.result &&
+    (mode === 'local' || (mode === 'online' && pendingUndoRequest?.from !== humanSide));
+
+  const agreementBanner = canRespondDraw ? (
+    <div
+      className="eos-glass"
+      style={{
+        borderRadius: '11px',
+        padding: '9px 12px',
+        borderColor: 'var(--gold)',
+        background: 'var(--gold-soft)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: '8px',
+        flexWrap: 'wrap',
+        fontSize: '0.82rem',
+      }}
+    >
+      <span>
+        <strong>
+          {mode === 'local'
+            ? `${pendingDrawOffer!.from === 'red' ? 'Red' : 'Blue'} offers Draw`
+            : `${activeTournamentMatch?.opponentName ?? 'Opponent'} offers a Draw`}
+        </strong>
+        {mode === 'local' && ` · ${opponentOf(pendingDrawOffer!.from) === 'red' ? 'Red' : 'Blue'} to agree`}
+      </span>
+      <div style={{ display: 'flex', gap: '6px' }}>
+        <button
+          onClick={() => handleRespondDraw(true)}
+          style={{
+            background: 'var(--accent)',
+            color: '#fff',
+            border: 'none',
+            borderRadius: '8px',
+            padding: '5px 11px',
+            fontWeight: 700,
+            fontSize: '0.76rem',
+          }}
+        >
+          Accept
+        </button>
+        <button
+          onClick={() => handleRespondDraw(false)}
+          className="eos-pill-btn"
+          style={{ padding: '5px 10px', fontSize: '0.76rem' }}
+        >
+          Decline
+        </button>
+      </div>
+    </div>
+  ) : canRespondUndo ? (
+    <div
+      className="eos-glass"
+      style={{
+        borderRadius: '11px',
+        padding: '9px 12px',
+        borderColor: 'var(--emerald-bright)',
+        background: 'var(--emerald-soft)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: '8px',
+        flexWrap: 'wrap',
+        fontSize: '0.82rem',
+      }}
+    >
+      <span>
+        <strong>
+          {mode === 'local'
+            ? `${pendingUndoRequest!.from === 'red' ? 'Red' : 'Blue'} requests Undo`
+            : `${activeTournamentMatch?.opponentName ?? 'Opponent'} requests Undo`}
+        </strong>
+        {mode === 'local' && ` · ${opponentOf(pendingUndoRequest!.from) === 'red' ? 'Red' : 'Blue'} to agree`}
+      </span>
+      <div style={{ display: 'flex', gap: '6px' }}>
+        <button
+          onClick={() => handleRespondUndo(true)}
+          style={{
+            background: 'var(--accent)',
+            color: '#fff',
+            border: 'none',
+            borderRadius: '8px',
+            padding: '5px 11px',
+            fontWeight: 700,
+            fontSize: '0.76rem',
+          }}
+        >
+          Accept
+        </button>
+        <button
+          onClick={() => handleRespondUndo(false)}
+          className="eos-pill-btn"
+          style={{ padding: '5px 10px', fontSize: '0.76rem' }}
+        >
+          Decline
+        </button>
+      </div>
+    </div>
+  ) : null;
 
   return (
-    <div style={{ maxWidth: '1220px', margin: '0 auto', padding: '12px 14px 32px' }}>
+    <div className="eos-play-shell">
       {activeTournamentMatch && (
         <div
           className="eos-glass"
@@ -1103,47 +1499,51 @@ export const PlayView: React.FC<PlayViewProps> = ({
             className="eos-pill-btn"
             style={{ padding: '5px 10px', fontSize: '0.75rem' }}
           >
-            Bracket
+            {activeTournamentMatch.isDirectOnlineRoom ? 'Lobby' : 'Bracket'}
           </button>
         </div>
       )}
 
       <div className="eos-arena-grid">
         {/* Board Stage */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        <div className="eos-board-stage">
           {renderHudBar(topSide)}
 
           <div style={{ height: '4px', borderRadius: '999px', overflow: 'hidden', background: '#2c4fa8', display: 'flex' }}>
             <div style={{ width: `${materialEval}%`, background: '#c8323b', transition: 'width 260ms ease' }} />
           </div>
 
-          <div className="eos-glass" style={{ position: 'relative', borderRadius: '16px', padding: '7px', overflow: 'hidden' }}>
-            <EosBoard
-              pieces={displayedSnapshot.pieces}
-              selectedPieceId={isReviewingHistory ? null : gameState.selectedPieceId}
-              lastMove={displayedSnapshot.lastMove}
-              attackKeys={activeOptions.attackKeys}
-              advanceKeys={activeOptions.advanceKeys}
-              capturableTargetIds={activeOptions.capturableTargetIds}
-              threatenedSupremoIds={threatenedSupremoIds}
-              captureEffects={captureEffects}
-              focusedSpotKey={boardInteractive ? focusedSpotKey : null}
-              hint={isReviewingHistory ? null : hint}
-              pieceStyle={pieceStyle}
-              flipped={flipped}
-              interactive={boardInteractive}
-              turnSide={gameState.turn}
-              onSelectPiece={handleSelectPiece}
-              onMoveToSpot={handleMoveToSpot}
-              onCaptureTarget={handleCaptureTarget}
-              onDeselect={() => {
-                setFocusedSpotKey(null);
-                if (boardInteractive && gameState.phase === 'IDLE') {
-                  setGameState((prev) => selectPiece(prev, null));
-                }
-              }}
-              blurred={readyModalOpen || (Boolean(gameState.result) && !overlayDismissed)}
-            />
+          <div className="eos-glass eos-board-frame">
+            <div className="eos-board-scroll">
+              <div style={boardZoomed ? { minWidth: '580px' } : { width: '100%' }}>
+                <EosBoard
+                  pieces={displayedSnapshot.pieces}
+                  selectedPieceId={isReviewingHistory ? null : gameState.selectedPieceId}
+                  lastMove={displayedSnapshot.lastMove}
+                  attackKeys={activeOptions.attackKeys}
+                  advanceKeys={activeOptions.advanceKeys}
+                  capturableTargetIds={activeOptions.capturableTargetIds}
+                  threatenedSupremoIds={threatenedSupremoIds}
+                  captureEffects={captureEffects}
+                  focusedSpotKey={boardInteractive ? focusedSpotKey : null}
+                  hint={isReviewingHistory ? null : hint}
+                  pieceStyle={pieceStyle}
+                  flipped={flipped}
+                  interactive={boardInteractive}
+                  turnSide={gameState.turn}
+                  onSelectPiece={handleSelectPiece}
+                  onMoveToSpot={handleMoveToSpot}
+                  onCaptureTarget={handleCaptureTarget}
+                  onDeselect={() => {
+                    setFocusedSpotKey(null);
+                    if (boardInteractive && gameState.phase === 'IDLE') {
+                      setGameState((prev) => selectPiece(prev, null));
+                    }
+                  }}
+                  blurred={Boolean(gameState.result) && !overlayDismissed}
+                />
+              </div>
+            </div>
 
             {/* Subtle Victory Confetti on Human Win */}
             {gameState.result &&
@@ -1176,71 +1576,6 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   ))}
                 </div>
               )}
-
-            {readyModalOpen && !gameState.result && (
-              <div
-                role="dialog"
-                aria-modal="true"
-                aria-label="Start match"
-                style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', padding: '16px' }}
-              >
-                <div
-                  className="eos-glass"
-                  style={{
-                    borderRadius: '18px',
-                    padding: '24px',
-                    maxWidth: '340px',
-                    width: '100%',
-                    textAlign: 'center',
-                    boxShadow: 'var(--shadow)',
-                  }}
-                >
-                  <h2 style={{ margin: '0 0 6px', fontSize: '1.25rem', fontWeight: 800 }}>
-                    Ready to play?
-                  </h2>
-                  <p style={{ margin: '0 0 18px', color: 'var(--text-muted)', fontSize: '0.86rem' }}>
-                    {mode === 'online'
-                      ? `vs ${activeTournamentMatch?.opponentName} · ${activeTimeSpec.minutes}|${activeTimeSpec.increment}`
-                      : mode === 'bot'
-                        ? `vs ${activeBot.name} · ${activeTimeSpec.minutes} min`
-                        : `Local 2P · ${activeTimeSpec.minutes} min`}
-                  </p>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    <button
-                      onClick={() => {
-                        setUntimed(false);
-                        setReadyModalOpen(false);
-                        setGameStarted(true);
-                      }}
-                      style={{
-                        background: 'var(--accent)',
-                        color: '#fff',
-                        border: 'none',
-                        borderRadius: '10px',
-                        padding: '12px',
-                        fontWeight: 800,
-                        fontSize: '0.94rem',
-                      }}
-                    >
-                      Start Match
-                    </button>
-                    {!activeTournamentMatch && (
-                      <button
-                        onClick={() => {
-                          setUntimed(true);
-                          setReadyModalOpen(false);
-                          setGameStarted(true);
-                        }}
-                        className="eos-pill-btn"
-                        style={{ padding: '10px', fontSize: '0.84rem' }}
-                      >
-                        Play Untimed
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
 
             {gameState.result && !overlayDismissed && (
               <div
@@ -1318,6 +1653,93 @@ export const PlayView: React.FC<PlayViewProps> = ({
           </div>
 
           {renderHudBar(bottomSide)}
+
+          {agreementBanner}
+
+          {/* Instant Phone Action Strip right under the board */}
+          <div className="eos-mobile-only-bar">
+            <button
+              onClick={() => setBoardZoomed((z) => !z)}
+              className="eos-pill-btn"
+              style={{
+                padding: '7px 10px',
+                fontSize: '0.74rem',
+                color: boardZoomed ? 'var(--emerald-bright)' : undefined,
+                borderColor: boardZoomed ? 'var(--emerald-bright)' : undefined,
+              }}
+            >
+              {boardZoomed ? <ZoomOut size={14} /> : <ZoomIn size={14} />}
+              {boardZoomed ? 'Fit' : 'Zoom'}
+            </button>
+            <button
+              onClick={handleEndTurnClick}
+              disabled={!boardInteractive || !canEndTurn(gameState)}
+              style={{
+                flex: 1,
+                padding: '7px 10px',
+                borderRadius: '10px',
+                border: 'none',
+                background:
+                  boardInteractive && canEndTurn(gameState) ? 'var(--accent)' : 'var(--bg-elev)',
+                color:
+                  boardInteractive && canEndTurn(gameState) ? '#fff' : 'var(--text-muted)',
+                fontWeight: 700,
+                fontSize: '0.75rem',
+                opacity: boardInteractive && canEndTurn(gameState) ? 1 : 0.5,
+              }}
+            >
+              End Turn
+            </button>
+            <button
+              onClick={handleUndo}
+              disabled={isBotAnimating || gameState.history.length === 0 || Boolean(gameState.result) || Boolean(pendingUndoRequest)}
+              className="eos-pill-btn"
+              style={{
+                padding: '7px 9px',
+                fontSize: '0.74rem',
+                opacity:
+                  isBotAnimating || gameState.history.length === 0 || Boolean(gameState.result) || Boolean(pendingUndoRequest)
+                    ? 0.45
+                    : 1,
+              }}
+            >
+              <Undo2 size={13} /> {pendingUndoRequest ? 'Sent' : 'Undo'}
+            </button>
+            <button
+              onClick={handleDeclareDraw}
+              disabled={!gameStarted || Boolean(gameState.result)}
+              className="eos-pill-btn"
+              style={{
+                padding: '7px 9px',
+                fontSize: '0.74rem',
+                color: pendingDrawOffer ? 'var(--gold)' : undefined,
+                opacity: !gameStarted || Boolean(gameState.result) ? 0.45 : 1,
+              }}
+            >
+              <Handshake size={13} /> {pendingDrawOffer ? 'Offered' : 'Draw'}
+            </button>
+            <button
+              onClick={handleResign}
+              disabled={!gameStarted || Boolean(gameState.result)}
+              className="eos-pill-btn"
+              style={{
+                padding: '7px 9px',
+                fontSize: '0.74rem',
+                color: confirmResign ? '#fca5a5' : undefined,
+                opacity: !gameStarted || Boolean(gameState.result) ? 0.45 : 1,
+              }}
+            >
+              <Flag size={13} /> {confirmResign ? 'Sure?' : 'Resign'}
+            </button>
+            <button
+              onClick={() => setFlipped((f) => !f)}
+              title="Flip board"
+              className="eos-pill-btn"
+              style={{ padding: '7px 9px', fontSize: '0.74rem' }}
+            >
+              <ArrowLeftRight size={13} />
+            </button>
+          </div>
         </div>
 
         {/* Calm Minimal Sidebar Dock */}
@@ -1472,6 +1894,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
           {/* Controls */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            {agreementBanner}
+
             <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '6px' }}>
               <button
                 onClick={handleEndTurnClick}
@@ -1511,18 +1935,19 @@ export const PlayView: React.FC<PlayViewProps> = ({
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px' }}>
               <button
                 onClick={handleUndo}
-                disabled={isBotAnimating || gameState.history.length === 0 || Boolean(activeTournamentMatch)}
+                disabled={isBotAnimating || gameState.history.length === 0 || Boolean(gameState.result) || Boolean(pendingUndoRequest)}
                 className="eos-pill-btn"
                 style={{
                   padding: '8px 6px',
                   fontSize: '0.78rem',
+                  color: pendingUndoRequest ? 'var(--emerald-bright)' : undefined,
                   opacity:
-                    isBotAnimating || gameState.history.length === 0 || Boolean(activeTournamentMatch)
+                    isBotAnimating || gameState.history.length === 0 || Boolean(gameState.result) || Boolean(pendingUndoRequest)
                       ? 0.45
                       : 1,
                 }}
               >
-                <Undo2 size={13} /> Undo
+                <Undo2 size={13} /> {pendingUndoRequest ? 'Pending' : 'Undo'}
               </button>
               <button
                 onClick={handleDeclareDraw}
@@ -1531,11 +1956,11 @@ export const PlayView: React.FC<PlayViewProps> = ({
                 style={{
                   padding: '8px 6px',
                   fontSize: '0.76rem',
-                  color: confirmDraw ? 'var(--gold)' : undefined,
+                  color: pendingDrawOffer ? 'var(--gold)' : undefined,
                   opacity: !gameStarted || Boolean(gameState.result) ? 0.45 : 1,
                 }}
               >
-                <Handshake size={13} /> {confirmDraw ? 'Confirm' : 'Draw'}
+                <Handshake size={13} /> {pendingDrawOffer ? 'Offered' : 'Draw'}
               </button>
               <button
                 onClick={handleResign}

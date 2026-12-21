@@ -387,6 +387,38 @@ a {
   align-items: stretch;
 }
 
+.eos-play-shell {
+  max-width: 1220px;
+  margin: 0 auto;
+  padding: 12px 14px 32px;
+}
+
+.eos-board-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.eos-board-frame {
+  position: relative;
+  border-radius: 16px;
+  padding: 7px;
+  overflow: hidden;
+}
+
+.eos-board-scroll {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.eos-mobile-only-bar {
+  display: none;
+  gap: 5px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
 .eos-arena-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.62fr) minmax(330px, 395px);
@@ -449,7 +481,7 @@ a {
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 10px 14px;
+    padding: 7px 11px;
     background: var(--header-bg);
     backdrop-filter: blur(18px);
     -webkit-backdrop-filter: blur(18px);
@@ -457,6 +489,23 @@ a {
     position: sticky;
     top: 0;
     z-index: 30;
+  }
+  .eos-play-shell {
+    padding: 4px 2px 18px;
+  }
+  .eos-board-stage {
+    gap: 5px;
+  }
+  .eos-board-frame {
+    border-radius: 10px;
+    padding: 2px;
+  }
+  .eos-hud-bar {
+    padding: 5px 9px !important;
+    border-radius: 10px !important;
+  }
+  .eos-mobile-only-bar {
+    display: flex;
   }
   .eos-mobile-bottombar {
     display: grid;
