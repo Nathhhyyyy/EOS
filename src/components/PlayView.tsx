@@ -7,6 +7,7 @@ import {
   ChevronsLeft,
   ChevronsRight,
   Flag,
+  Globe,
   Handshake,
   Lightbulb,
   Play,
@@ -76,6 +77,9 @@ export interface ActiveTournamentMatch {
   humanSide: Side;
   minutes: number;
   increment: number;
+  isDirectOnlineRoom?: boolean;
+  redPlayerId?: string;
+  bluePlayerId?: string;
 }
 
 export interface TimeControlPreset {
@@ -110,6 +114,7 @@ interface PlayViewProps {
   initialMode: OpponentMode;
   quickLaunchConfig?: { presetId: string; untimed: boolean; seq: number } | null;
   activeTournamentMatch: ActiveTournamentMatch | null;
+  onOpenOnlineLobby: () => void;
   onReturnToTournament: () => void;
   onRecordResult: (
     record: Omit<MatchRecord, 'id' | 'dateIso'>,
@@ -166,6 +171,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
   initialMode,
   quickLaunchConfig = null,
   activeTournamentMatch,
+  onOpenOnlineLobby,
   onReturnToTournament,
   onRecordResult,
 }) => {
@@ -370,12 +376,21 @@ export const PlayView: React.FC<PlayViewProps> = ({
   const broadcastState = useCallback(
     (nextState: GameState, nextClocks = clocksMs) => {
       if (!isOnlineHumanMatch || !activeTournamentMatch) return;
-      publishMatchState({
-        matchId: activeTournamentMatch.matchId,
-        snapshot: cloneSnapshot(nextState),
-        clocksMs: nextClocks,
-        senderClientId: clientIdRef.current,
-      }).catch(() => {});
+      publishMatchState(
+        {
+          matchId: activeTournamentMatch.matchId,
+          snapshot: cloneSnapshot(nextState),
+          clocksMs: nextClocks,
+          senderClientId: clientIdRef.current,
+        },
+        {
+          tournamentId: activeTournamentMatch.isDirectOnlineRoom
+            ? null
+            : activeTournamentMatch.tournamentId,
+          redPlayerId: activeTournamentMatch.redPlayerId,
+          bluePlayerId: activeTournamentMatch.bluePlayerId,
+        }
+      ).catch(() => {});
     },
     [isOnlineHumanMatch, activeTournamentMatch, clocksMs]
   );
@@ -409,14 +424,14 @@ export const PlayView: React.FC<PlayViewProps> = ({
       onRecordResult(
         {
           opponent: oppName,
-          mode: 'kristel',
+          mode: mode === 'online' ? 'online' : 'kristel',
           outcome,
           reason: gameState.result.reason,
           movesCount: gameState.moves.length,
           playerSide: humanSide,
         },
         oppRating,
-        activeTournamentMatch
+        activeTournamentMatch && !activeTournamentMatch.isDirectOnlineRoom && activeTournamentMatch.pairingId
           ? {
               tournamentId: activeTournamentMatch.tournamentId,
               pairingId: activeTournamentMatch.pairingId,
@@ -1272,7 +1287,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
                           fontWeight: 800,
                         }}
                       >
-                        Back to Bracket
+                        {activeTournamentMatch.isDirectOnlineRoom ? 'Back to Lobby' : 'Back to Bracket'}
                       </button>
                     ) : (
                       <button
@@ -1321,6 +1336,23 @@ export const PlayView: React.FC<PlayViewProps> = ({
             <div style={{ display: 'flex', gap: '5px' }}>
               {!activeTournamentMatch && (
                 <>
+                  <button
+                    onClick={onOpenOnlineLobby}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      padding: '6px 10px',
+                      borderRadius: '8px',
+                      border: '1px solid var(--border-strong)',
+                      background: 'var(--gold-soft)',
+                      color: 'var(--emerald-bright)',
+                      fontSize: '0.76rem',
+                      fontWeight: 700,
+                    }}
+                  >
+                    <Globe size={13} /> Online
+                  </button>
                   <button
                     onClick={() => {
                       setMode('bot');

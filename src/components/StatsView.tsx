@@ -9,7 +9,7 @@ export interface MatchRecord {
   id: string;
   dateIso: string;
   opponent: string;
-  mode: 'kristel' | 'local';
+  mode: 'kristel' | 'local' | 'online';
   outcome: 'win' | 'loss' | 'draw';
   reason: string;
   movesCount: number;
@@ -24,6 +24,7 @@ interface StatsViewProps {
   stats: GuestStats;
   matchHistory: MatchRecord[];
   selectedBotId: BotId;
+  onPlayOnline: () => void;
   onPlayVsBot: () => void;
   onOpenAuth: () => void;
   onLogout: () => void;
@@ -38,6 +39,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
   stats,
   matchHistory,
   selectedBotId,
+  onPlayOnline,
   onPlayVsBot,
   onOpenAuth,
   onLogout,
@@ -74,18 +76,24 @@ export const StatsView: React.FC<StatsViewProps> = ({
 
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
           <button
-            onClick={onPlayVsBot}
+            onClick={onPlayOnline}
+            className="eos-cta-primary"
             style={{
-              background: 'var(--accent)',
-              color: '#fff',
-              border: 'none',
               borderRadius: '10px',
               padding: '10px 18px',
               fontWeight: 700,
               fontSize: '0.86rem',
             }}
           >
-            Play vs {activeBot.name}
+            Play Online
+          </button>
+
+          <button
+            onClick={onPlayVsBot}
+            className="eos-pill-btn"
+            style={{ padding: '10px 14px', fontSize: '0.84rem' }}
+          >
+            Practice vs {activeBot.name}
           </button>
 
           {isGuest ? (

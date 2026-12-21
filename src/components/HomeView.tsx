@@ -1,19 +1,22 @@
 import React, { useState } from 'react';
 import {
+  Bot,
   Check,
-  Clock,
   Edit3,
+  Globe,
   GraduationCap,
   Play,
-  Sparkles,
+  Plus,
   Trophy,
   Users,
-  Zap,
 } from 'lucide-react';
 import { getRankForRating, RANK_LADDER } from '../engine/auth';
 import { BOT_ROSTER, BotId, getBotById } from '../engine/bots';
 import { PIECE_DEFS, PIECE_ORDER, PieceType } from '../engine/eos';
 import { KRISTEL_TIERS, KristelLevel } from '../engine/kristel';
+import { OnlineRoom } from '../engine/onlineRooms';
+import { TournamentEvent } from '../engine/tournaments';
+import { isOnlineConfigured } from '../lib/supabase';
 import { BotAvatar } from './BotAvatar';
 import { PieceStyle } from './PieceArt';
 import { MiniPieceToken } from './RulesPanel';
@@ -26,6 +29,7 @@ export interface GuestStats {
 }
 
 interface HomeViewProps {
+  playerId: string;
   playerName: string;
   isGuest: boolean;
   playerRating: number;
@@ -37,24 +41,20 @@ interface HomeViewProps {
   onSelectKristelLevel: (level: KristelLevel) => void;
   pieceStyle: PieceStyle;
   onChangePieceStyle: (style: PieceStyle) => void;
-  onPlayVsBot: (quickPreset?: { presetId: string; untimed?: boolean }) => void;
+  onlineRooms: OnlineRoom[];
+  tournaments: TournamentEvent[];
+  onOpenOnlineLobby: (tab?: 'rooms' | 'tournaments') => void;
+  onQuickHostOnline: (minutes: number, increment: number) => void;
+  onJoinOnlineRoom: (room: OnlineRoom) => void;
+  onPlayVsBot: () => void;
   onPlayPassAndPlay: () => void;
-  onOpenTournaments: () => void;
   onOpenLearn: () => void;
   onOpenProfile: () => void;
   onOpenAuth: () => void;
 }
 
-const QUICK_LAUNCH_MODES = [
-  { id: 'bullet', label: '1 min', sub: 'Bullet', untimed: false },
-  { id: 'blitz', label: '3 | 2', sub: 'Blitz', untimed: false },
-  { id: 'rapid', label: '10 min', sub: 'Rapid', untimed: false },
-  { id: 'standard', label: '15 | 10', sub: 'Standard', untimed: false },
-  { id: 'classical', label: '30 min', sub: 'Classical', untimed: false },
-  { id: 'rapid-casual', label: 'No Clock', sub: 'Casual', untimed: true },
-];
-
 export const HomeView: React.FC<HomeViewProps> = ({
+  playerId,
   playerName,
   isGuest,
   playerRating,
@@ -66,9 +66,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onSelectKristelLevel,
   pieceStyle,
   onChangePieceStyle,
+  onlineRooms,
+  tournaments,
+  onOpenOnlineLobby,
+  onQuickHostOnline,
+  onJoinOnlineRoom,
   onPlayVsBot,
   onPlayPassAndPlay,
-  onOpenTournaments,
   onOpenLearn,
   onOpenProfile,
   onOpenAuth,
@@ -106,10 +110,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
       )
     : 100;
 
+  const waitingRooms = onlineRooms.filter((r) => r.status === 'waiting');
+  const openTournaments = tournaments.filter((t) => t.status !== 'completed');
+
   return (
     <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '20px 16px 40px' }}>
       <div className="eos-bento-hub">
-        {/* BENTO 1: HERO COMMAND STAGE */}
+        {/* BENTO 1: HERO — PLAY REAL PEOPLE ONLINE */}
         <section
           className="eos-glass eos-bento-hero"
           style={{
@@ -123,7 +130,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
             overflow: 'hidden',
           }}
         >
-          {/* Ambient Board Vignette Accent */}
           <div
             aria-hidden="true"
             style={{
@@ -134,7 +140,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               height: '210px',
               borderRadius: '999px',
               background:
-                'radial-gradient(circle, rgba(37,99,235,0.22) 0%, rgba(19,129,74,0.12) 48%, transparent 72%)',
+                'radial-gradient(circle, rgba(37,99,235,0.24) 0%, rgba(56,189,248,0.12) 48%, transparent 72%)',
               pointerEvents: 'none',
             }}
           />
@@ -155,7 +161,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   color: 'var(--emerald-bright)',
                 }}
               >
-                <Sparkles size={12} /> EOS Hub
+                <Globe size={12} /> {isOnlineConfigured ? 'Global Online' : 'Live Lobby'}
               </span>
 
               {isGuest && editingName ? (
@@ -242,14 +248,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <h1 style={{ margin: '0 0 10px', fontSize: 'clamp(2.1rem, 3.8vw, 3rem)', fontWeight: 700, lineHeight: 1.04 }}>
               Play EOS.
             </h1>
-            <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.96rem', lineHeight: 1.5, maxWidth: '400px' }}>
-              111 circles. Ranged diagonal captures. Challenge bots or compete live online.
+            <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.96rem', lineHeight: 1.5, maxWidth: '410px' }}>
+              111 circles. Ranged diagonal captures. Challenge real players live or enter online tournaments.
             </p>
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', position: 'relative' }}>
             <button
-              onClick={() => onPlayVsBot()}
+              onClick={() => onOpenOnlineLobby('rooms')}
               className="eos-cta-primary"
               style={{
                 display: 'flex',
@@ -262,16 +268,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 fontSize: '1.02rem',
               }}
             >
-              <Play size={18} fill="currentColor" /> Play vs {activeBot.name}
+              <Globe size={18} /> Play Online
             </button>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
               <button
-                onClick={onOpenTournaments}
+                onClick={() => onOpenOnlineLobby('tournaments')}
                 className="eos-pill-btn"
                 style={{ padding: '11px 8px', fontSize: '0.84rem' }}
               >
-                <Trophy size={15} color="var(--emerald-bright)" /> Tourney
+                <Trophy size={15} color="var(--emerald-bright)" /> Tourneys
               </button>
               <button
                 onClick={onPlayPassAndPlay}
@@ -291,7 +297,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         </section>
 
-        {/* BENTO 2: AI OPPONENTS ROSTER */}
+        {/* BENTO 2: LIVE 1v1 TABLES & TOURNAMENTS */}
         <section
           className="eos-glass eos-bento-opponents"
           style={{
@@ -304,72 +310,152 @@ export const HomeView: React.FC<HomeViewProps> = ({
           }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontWeight: 800, fontSize: '1rem' }}>AI Opponents</span>
-            <span className="mono" style={{ fontSize: '0.75rem', color: 'var(--emerald-bright)', fontWeight: 700 }}>
-              {activeBot.name} · {activeBot.rating}
-            </span>
+            <span style={{ fontWeight: 800, fontSize: '1rem' }}>Live 1v1 &amp; Arenas</span>
+            <button
+              onClick={() => onOpenOnlineLobby('rooms')}
+              className="mono"
+              style={{
+                background: 'transparent',
+                border: 'none',
+                fontSize: '0.75rem',
+                color: 'var(--emerald-bright)',
+                fontWeight: 700,
+                padding: 0,
+              }}
+            >
+              {waitingRooms.length + openTournaments.length} active →
+            </button>
           </div>
 
-          <div className="eos-bot-grid">
-            {BOT_ROSTER.map((bot) => {
-              const selected = bot.id === selectedBotId;
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', flex: 1 }}>
+            {waitingRooms.slice(0, 2).map((room) => {
+              const isMine = room.hostId === playerId;
               return (
-                <button
-                  key={bot.id}
-                  onClick={() => onSelectBotId(bot.id)}
+                <div
+                  key={room.id}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
+                    justifyContent: 'space-between',
                     gap: '10px',
-                    textAlign: 'left',
-                    padding: '10px 11px',
+                    padding: '10px 12px',
                     borderRadius: '13px',
-                    border: selected ? '1.5px solid var(--emerald-bright)' : '1px solid var(--border)',
-                    background: selected ? 'var(--gold-soft)' : 'var(--bg-elev)',
-                    color: 'var(--text)',
+                    border: '1px solid var(--border-strong)',
+                    background: 'var(--bg-elev)',
                   }}
                 >
-                  <BotAvatar botId={bot.id} size={35} />
                   <div style={{ minWidth: 0 }}>
-                    <div style={{ fontWeight: 700, fontSize: '0.88rem' }}>{bot.name}</div>
+                    <div style={{ fontWeight: 700, fontSize: '0.88rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {room.hostName} ({room.hostRating})
+                    </div>
                     <div className="mono" style={{ fontSize: '0.71rem', color: 'var(--text-muted)' }}>
-                      {bot.rating} · {bot.rankLabel}
+                      1v1 · {room.minutes} | {room.increment} · Open Table
                     </div>
                   </div>
-                </button>
+                  <button
+                    onClick={() => (isMine ? onOpenOnlineLobby('rooms') : onJoinOnlineRoom(room))}
+                    style={{
+                      background: isMine ? 'var(--gold-soft)' : 'var(--accent)',
+                      color: isMine ? 'var(--gold)' : '#fff',
+                      border: isMine ? '1px solid var(--border-strong)' : 'none',
+                      borderRadius: '9px',
+                      padding: '6px 12px',
+                      fontWeight: 800,
+                      fontSize: '0.76rem',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {isMine ? 'Waiting' : 'Join'}
+                  </button>
+                </div>
               );
             })}
+
+            {openTournaments.slice(0, waitingRooms.length > 0 ? 1 : 2).map((ev) => (
+              <div
+                key={ev.id}
+                onClick={() => onOpenOnlineLobby('tournaments')}
+                className="eos-bento-interactive"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '10px',
+                  padding: '10px 12px',
+                  borderRadius: '13px',
+                  border: '1px solid var(--border)',
+                  background: 'var(--bg-elev)',
+                  cursor: 'pointer',
+                }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontWeight: 700, fontSize: '0.88rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {ev.title}
+                  </div>
+                  <div className="mono" style={{ fontSize: '0.71rem', color: 'var(--text-muted)' }}>
+                    {ev.format} · {ev.timeLabel} · {ev.participants.length} players
+                  </div>
+                </div>
+                <span className="mono" style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--emerald-bright)' }}>
+                  {ev.status === 'active' ? `Rd ${ev.currentRound}` : 'Open'}
+                </span>
+              </div>
+            ))}
+
+            {waitingRooms.length === 0 && openTournaments.length === 0 && (
+              <div
+                style={{
+                  padding: '14px',
+                  borderRadius: '13px',
+                  border: '1px dashed var(--border-strong)',
+                  background: 'var(--bg-elev)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '10px',
+                }}
+              >
+                <div style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>
+                  No open 1v1 tables yet. Start one with a single tap:
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
+                  {[
+                    { label: '3 | 2', min: 3, inc: 2 },
+                    { label: '5 | 3', min: 5, inc: 3 },
+                    { label: '10 min', min: 10, inc: 0 },
+                  ].map((c) => (
+                    <button
+                      key={c.label}
+                      onClick={() => onQuickHostOnline(c.min, c.inc)}
+                      className="eos-pill-btn mono"
+                      style={{ padding: '8px 6px', fontSize: '0.76rem' }}
+                    >
+                      <Plus size={12} /> {c.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
-          {selectedBotId === 'kristel' ? (
-            <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
-              {KRISTEL_TIERS.map((t) => (
-                <button
-                  key={t.level}
-                  onClick={() => onSelectKristelLevel(t.level)}
-                  style={{
-                    flex: 1,
-                    padding: '6px 6px',
-                    borderRadius: '9px',
-                    border: kristelLevel === t.level ? '1px solid var(--emerald-bright)' : '1px solid var(--border)',
-                    background: kristelLevel === t.level ? 'var(--gold-soft)' : 'var(--bg-elev)',
-                    color: 'var(--text)',
-                    fontSize: '0.72rem',
-                    fontWeight: kristelLevel === t.level ? 700 : 500,
-                  }}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-          ) : (
-            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', padding: '4px 2px' }}>
-              {activeBot.tagline}
-            </div>
-          )}
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <button
+              onClick={() => onQuickHostOnline(5, 3)}
+              className="eos-pill-btn"
+              style={{ flex: 1, padding: '9px 10px', fontSize: '0.8rem', color: 'var(--emerald-bright)' }}
+            >
+              <Plus size={14} /> Host 1v1 Table
+            </button>
+            <button
+              onClick={() => onOpenOnlineLobby('tournaments')}
+              className="eos-pill-btn"
+              style={{ flex: 1, padding: '9px 10px', fontSize: '0.8rem' }}
+            >
+              <Trophy size={14} /> Host Tourney
+            </button>
+          </div>
         </section>
 
-        {/* BENTO 3: 1-TAP QUICK LAUNCH CLOCKS */}
+        {/* BENTO 3: SECONDARY PRACTICE VS AI BOTS */}
         <section
           className="eos-glass eos-bento-quickplay"
           style={{
@@ -382,45 +468,76 @@ export const HomeView: React.FC<HomeViewProps> = ({
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '7px', fontWeight: 800, fontSize: '0.94rem' }}>
-              <Zap size={15} color="var(--emerald-bright)" /> Quick Launch
+              <Bot size={15} color="var(--text-muted)" /> Practice AI
             </div>
             <span className="mono" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-              1-tap start
+              {activeBot.name} · {activeBot.rating}
             </span>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
-            {QUICK_LAUNCH_MODES.map((m) => (
-              <button
-                key={m.id}
-                onClick={() =>
-                  onPlayVsBot({
-                    presetId: m.untimed ? 'rapid' : m.id,
-                    untimed: m.untimed,
-                  })
-                }
-                className="eos-bento-interactive"
-                style={{
-                  padding: '10px 8px',
-                  borderRadius: '12px',
-                  border: '1px solid var(--border)',
-                  background: 'var(--bg-elev)',
-                  color: 'var(--text)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  gap: '2px',
-                }}
-              >
-                <span className="mono" style={{ fontWeight: 800, fontSize: '0.84rem' }}>
-                  {m.label}
-                </span>
-                <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
-                  <Clock size={10} /> {m.sub}
-                </span>
-              </button>
-            ))}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
+            {BOT_ROSTER.map((bot) => {
+              const selected = bot.id === selectedBotId;
+              return (
+                <button
+                  key={bot.id}
+                  onClick={() => onSelectBotId(bot.id)}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '7px',
+                    textAlign: 'left',
+                    padding: '7px 8px',
+                    borderRadius: '10px',
+                    border: selected ? '1px solid var(--emerald-bright)' : '1px solid var(--border)',
+                    background: selected ? 'var(--gold-soft)' : 'var(--bg-elev)',
+                    color: 'var(--text)',
+                  }}
+                >
+                  <BotAvatar botId={bot.id} size={24} />
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 700, fontSize: '0.77rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {bot.name}
+                    </div>
+                    <div className="mono" style={{ fontSize: '0.65rem', color: 'var(--text-muted)' }}>
+                      {bot.rating}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
           </div>
+
+          {selectedBotId === 'kristel' && (
+            <div style={{ display: 'flex', gap: '4px' }}>
+              {KRISTEL_TIERS.map((t) => (
+                <button
+                  key={t.level}
+                  onClick={() => onSelectKristelLevel(t.level)}
+                  style={{
+                    flex: 1,
+                    padding: '4px',
+                    borderRadius: '7px',
+                    border: kristelLevel === t.level ? '1px solid var(--emerald-bright)' : '1px solid var(--border)',
+                    background: kristelLevel === t.level ? 'var(--gold-soft)' : 'var(--bg-elev)',
+                    color: 'var(--text)',
+                    fontSize: '0.68rem',
+                    fontWeight: kristelLevel === t.level ? 700 : 500,
+                  }}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <button
+            onClick={onPlayVsBot}
+            className="eos-pill-btn"
+            style={{ width: '100%', padding: '9px 12px', fontSize: '0.82rem' }}
+          >
+            <Play size={13} /> Practice vs {activeBot.name}
+          </button>
         </section>
 
         {/* BENTO 4: UNIT FORMS INSPECTOR */}
@@ -512,7 +629,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
             <div className="mono" style={{ fontSize: '0.71rem', color: 'var(--text-muted)' }}>
               {isGuest
-                ? 'Sign in for Elo & tourneys'
+                ? 'Sign in for live online'
                 : nextRank
                   ? `Next: ${nextRank.title} (${nextRank.minRating}+)`
                   : 'Top EOS Rank'}

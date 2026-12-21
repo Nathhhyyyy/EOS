@@ -70,22 +70,42 @@ export function saveLocalTournaments(events: TournamentEvent[]) {
   }
 }
 
-export async function fetchTournamentsAsync(): Promise<TournamentEvent[]> {
+export async function fetchTournamentsWithMetaAsync(): Promise<{
+  events: TournamentEvent[];
+  unsyncedLocalCount: number;
+}> {
+  const local = loadLocalTournaments();
   if (isOnlineConfigured && supabase) {
     const { data, error } = await supabase
       .from('tournaments')
       .select('data')
       .order('created_at', { ascending: false });
-    if (!error && data && data.length > 0) {
-      return data.map((row) => row.data as TournamentEvent);
+    if (!error && data) {
+      const remote = data.map((row) => row.data as TournamentEvent);
+      const seen = new Set(remote.map((r) => r.id));
+      const unsyncedLocal = local.filter((l) => !seen.has(l.id));
+      return {
+        events: [...remote, ...unsyncedLocal],
+        unsyncedLocalCount: unsyncedLocal.length,
+      };
     }
   }
-  return loadLocalTournaments();
+  return { events: local, unsyncedLocalCount: local.length };
 }
 
-export async function upsertTournamentAsync(event: TournamentEvent): Promise<void> {
+export async function fetchTournamentsAsync(): Promise<TournamentEvent[]> {
+  const res = await fetchTournamentsWithMetaAsync();
+  return res.events;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function upsertTournamentAsync(
+  event: TournamentEvent
+): Promise<{ ok: boolean; error?: string }> {
   if (isOnlineConfigured && supabase) {
-    await supabase.from('tournaments').upsert({
+    const validHostId = event.hostId && UUID_RE.test(event.hostId) ? event.hostId : null;
+    const { error } = await supabase.from('tournaments').upsert({
       id: event.id,
       title: event.title,
       format: event.format,
@@ -94,10 +114,49 @@ export async function upsertTournamentAsync(event: TournamentEvent): Promise<voi
       total_rounds: event.totalRounds,
       current_round: event.currentRound,
       status: event.status,
+      host_id: validHostId,
       data: event,
       updated_at: new Date().toISOString(),
     });
+    if (error) {
+      return { ok: false, error: error.message };
+    }
   }
+  return { ok: true };
+}
+
+export async function syncLocalTournamentsToCloudAsync(
+  authenticatedUserId?: string
+): Promise<{ syncedCount: number; error?: string }> {
+  if (!isOnlineConfigured || !supabase) return { syncedCount: 0 };
+  const local = loadLocalTournaments();
+  if (local.length === 0) return { syncedCount: 0 };
+
+  const { data: remoteRows, error: fetchErr } = await supabase
+    .from('tournaments')
+    .select('id');
+  if (fetchErr) return { syncedCount: 0, error: fetchErr.message };
+
+  const remoteIds = new Set((remoteRows ?? []).map((r) => r.id as string));
+  const pending = local.filter((ev) => !remoteIds.has(ev.id));
+  if (pending.length === 0) return { syncedCount: 0 };
+
+  let syncedCount = 0;
+  let lastErr: string | undefined;
+  for (const ev of pending) {
+    const normalized: TournamentEvent =
+      authenticatedUserId && UUID_RE.test(authenticatedUserId)
+        ? {
+            ...ev,
+            hostId:
+              ev.hostId && UUID_RE.test(ev.hostId) ? ev.hostId : authenticatedUserId,
+          }
+        : ev;
+    const res = await upsertTournamentAsync(normalized);
+    if (res.ok) syncedCount += 1;
+    else lastErr = res.error;
+  }
+  return { syncedCount, error: lastErr };
 }
 
 export function subscribeTournaments(

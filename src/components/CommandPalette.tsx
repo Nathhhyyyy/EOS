@@ -2,12 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Gamepad2,
+  Globe,
   Home,
   LogIn,
   Palette,
   Search,
   Sparkles,
-  Trophy,
   User,
   X,
 } from 'lucide-react';
@@ -71,9 +71,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         id: 'nav-tourney',
         group: 'Navigate',
-        label: 'Tournament Lobby',
-        hint: 'Online brackets',
-        icon: <Trophy size={15} />,
+        label: 'Online Arena & Tournaments',
+        hint: 'Live 1v1 & brackets',
+        icon: <Globe size={15} />,
         run: () => onNavigate('tournaments'),
       },
       {

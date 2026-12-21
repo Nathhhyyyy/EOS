@@ -3,6 +3,7 @@ import {
   BarChart3,
   BookOpen,
   Gamepad2,
+  Globe,
   Home,
   LogIn,
   LogOut,
@@ -10,7 +11,6 @@ import {
   Palette,
   Search,
   Sun,
-  Trophy,
   X,
 } from 'lucide-react';
 import { AuthModal } from './components/AuthModal';
@@ -31,16 +31,28 @@ import {
   UserAccount,
 } from './engine/auth';
 import { BotId } from './engine/bots';
+import { opponentOf, Side } from './engine/eos';
 import { KristelLevel } from './engine/kristel';
 import {
-  fetchTournamentsAsync,
+  closeOnlineRoomAsync,
+  createOnlineRoomAsync,
+  fetchOnlineRoomsAsync,
+  joinOnlineRoomAsync,
+  loadLocalOnlineRooms,
+  OnlineRoom,
+  subscribeOnlineRooms,
+} from './engine/onlineRooms';
+import {
+  fetchTournamentsWithMetaAsync,
   loadLocalTournaments,
   recordPairingResult,
   saveLocalTournaments,
   subscribeTournaments,
+  syncLocalTournamentsToCloudAsync,
   TournamentEvent,
   upsertTournamentAsync,
 } from './engine/tournaments';
+import { isOnlineConfigured } from './lib/supabase';
 
 type Page = 'home' | 'play' | 'tournaments' | 'learn' | 'stats';
 type Theme = 'dark' | 'light' | 'habi';
@@ -138,7 +150,9 @@ export function App() {
     seq: number;
   } | null>(null);
 
-  const [account, setAccount] = useState<UserAccount | null>(getActiveSessionAccount);
+  const [account, setAccount] = useState<UserAccount | null>(() =>
+    isOnlineConfigured ? null : getActiveSessionAccount()
+  );
   const [guestName, setGuestName] = useState<string>(getInitialGuestName);
   const [guestStats, setGuestStats] = useState<GuestStats>(getInitialStats);
   const [matchHistory, setMatchHistory] = useState<MatchRecord[]>(getInitialHistory);
@@ -146,7 +160,11 @@ export function App() {
   const [selectedBotId, setSelectedBotId] = useState<BotId>('kristel');
   const [kristelLevel, setKristelLevel] = useState<KristelLevel>(3);
 
+  const [onlineLobbyTab, setOnlineLobbyTab] = useState<'rooms' | 'tournaments'>('rooms');
+  const [onlineRooms, setOnlineRooms] = useState<OnlineRoom[]>(loadLocalOnlineRooms);
   const [tournaments, setTournaments] = useState<TournamentEvent[]>(loadLocalTournaments);
+  const [unsyncedLocalCount, setUnsyncedLocalCount] = useState<number>(0);
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [activeTournamentMatch, setActiveTournamentMatch] =
     useState<ActiveTournamentMatch | null>(null);
 
@@ -164,21 +182,101 @@ export function App() {
       }
     : guestStats;
 
+  const enterRoomAsMatch = useCallback(
+    (room: OnlineRoom, currentUserId: string) => {
+      const amHost = room.hostId === currentUserId;
+      const mySide: Side = amHost ? room.hostSide : opponentOf(room.hostSide);
+      const oppName = amHost ? room.guestName ?? 'Opponent' : room.hostName;
+      const oppRating = amHost ? room.guestRating ?? 1200 : room.hostRating;
+      const redPlayerId = room.hostSide === 'red' ? room.hostId : room.guestId ?? 'open';
+      const bluePlayerId = room.hostSide === 'blue' ? room.hostId : room.guestId ?? 'open';
+
+      setActiveTournamentMatch({
+        tournamentId: 'online-room',
+        tournamentTitle: 'Live 1v1 Match',
+        round: 1,
+        pairingId: '',
+        matchId: room.id,
+        opponentName: oppName,
+        opponentRating: oppRating,
+        humanSide: mySide,
+        minutes: room.minutes,
+        increment: room.increment,
+        isDirectOnlineRoom: true,
+        redPlayerId,
+        bluePlayerId,
+      });
+      setPlayMode('online');
+      setPage('play');
+    },
+    []
+  );
+
   useEffect(() => {
     restoreSessionAsync()
       .then((acc) => {
-        if (acc) setAccount(acc);
+        if (acc) {
+          setAccount(acc);
+        } else if (isOnlineConfigured) {
+          setAccount(null);
+        }
       })
       .catch(() => {});
 
-    fetchTournamentsAsync()
-      .then((list) => setTournaments(list))
+    fetchTournamentsWithMetaAsync()
+      .then((res) => {
+        setTournaments(res.events);
+        setUnsyncedLocalCount(res.unsyncedLocalCount);
+      })
       .catch(() => {});
 
-    return subscribeTournaments((updated) => {
+    fetchOnlineRoomsAsync()
+      .then((list) => setOnlineRooms(list))
+      .catch(() => {});
+
+    const unsubTourneys = subscribeTournaments((updated) => {
       setTournaments(updated);
     });
+    const unsubRooms = subscribeOnlineRooms((updated) => {
+      setOnlineRooms(updated);
+    });
+
+    return () => {
+      unsubTourneys();
+      unsubRooms();
+    };
   }, []);
+
+  // Sync any pre-Supabase local tournaments up to cloud once signed in
+  useEffect(() => {
+    if (!isOnlineConfigured || !account) return;
+    syncLocalTournamentsToCloudAsync(account.id)
+      .then((res) => {
+        if (res.syncedCount > 0) {
+          setSyncMessage(
+            `Synced ${res.syncedCount} local tournament${res.syncedCount === 1 ? '' : 's'} to cloud.`
+          );
+          fetchTournamentsWithMetaAsync()
+            .then((meta) => {
+              setTournaments(meta.events);
+              setUnsyncedLocalCount(meta.unsyncedLocalCount);
+            })
+            .catch(() => {});
+        }
+      })
+      .catch(() => {});
+  }, [account]);
+
+  // Auto-enter match when an opponent joins a 1v1 room you hosted
+  useEffect(() => {
+    if (activeTournamentMatch || page === 'play') return;
+    const joinedMine = onlineRooms.find(
+      (r) => r.status === 'playing' && r.hostId === playerId && r.guestId
+    );
+    if (joinedMine) {
+      enterRoomAsMatch(joinedMine, playerId);
+    }
+  }, [onlineRooms, playerId, activeTournamentMatch, page, enterRoomAsMatch]);
 
   useEffect(() => {
     const onCmdKey = (e: KeyboardEvent) => {
@@ -217,10 +315,91 @@ export function App() {
         saveLocalTournaments(next);
         return next;
       });
-      upsertTournamentAsync(updated).catch(() => {});
+      upsertTournamentAsync(updated)
+        .then((res) => {
+          if (!res.ok && res.error) {
+            setSyncMessage(`Cloud sync note: ${res.error}`);
+          }
+        })
+        .catch(() => {});
     },
     []
   );
+
+  const handleSyncLocalTournaments = useCallback(async () => {
+    if (!account) {
+      setAuthModalOpen(true);
+      return;
+    }
+    const res = await syncLocalTournamentsToCloudAsync(account.id);
+    if (res.error) {
+      setSyncMessage(`Sync error: ${res.error}`);
+    } else if (res.syncedCount > 0) {
+      setSyncMessage(
+        `Synced ${res.syncedCount} local tournament${res.syncedCount === 1 ? '' : 's'} to cloud.`
+      );
+      const meta = await fetchTournamentsWithMetaAsync();
+      setTournaments(meta.events);
+      setUnsyncedLocalCount(meta.unsyncedLocalCount);
+    } else {
+      setUnsyncedLocalCount(0);
+      setSyncMessage('All local tournaments are already synced to cloud.');
+    }
+  }, [account]);
+
+  const handleHostOnlineRoom = useCallback(
+    async (minutes: number, increment: number, side: Side = 'red') => {
+      if (isOnlineConfigured && !account) {
+        setAuthModalOpen(true);
+        return;
+      }
+      const res = await createOnlineRoomAsync({
+        hostId: playerId,
+        hostName: playerName,
+        hostRating: playerRating,
+        hostAvatarId: avatarId,
+        hostSide: side,
+        minutes,
+        increment,
+      });
+      if (!res.ok) {
+        setSyncMessage(`Could not open 1v1 table: ${res.error}`);
+        return;
+      }
+      setOnlineRooms((prev) => [res.room, ...prev.filter((r) => r.id !== res.room.id)]);
+      setOnlineLobbyTab('rooms');
+      setPage('tournaments');
+      setSyncMessage(`1v1 Table (${minutes}|${increment}) is live! Waiting for an opponent to click Join.`);
+    },
+    [account, playerId, playerName, playerRating, avatarId]
+  );
+
+  const handleJoinOnlineRoom = useCallback(
+    async (room: OnlineRoom) => {
+      if (isOnlineConfigured && !account) {
+        setAuthModalOpen(true);
+        return;
+      }
+      const res = await joinOnlineRoomAsync(room, {
+        id: playerId,
+        name: playerName,
+        rating: playerRating,
+        avatarId,
+      });
+      if (!res.ok) {
+        setSyncMessage(`Could not join table: ${res.error}`);
+        return;
+      }
+      setOnlineRooms((prev) => prev.map((r) => (r.id === res.room.id ? res.room : r)));
+      enterRoomAsMatch(res.room, playerId);
+    },
+    [account, playerId, playerName, playerRating, avatarId, enterRoomAsMatch]
+  );
+
+  const handleCancelOnlineRoom = useCallback(async (room: OnlineRoom) => {
+    await closeOnlineRoomAsync(room);
+    setOnlineRooms((prev) => prev.filter((r) => r.id !== room.id));
+  }, []);
 
   const handleChangeGuestName = useCallback((name: string) => {
     setGuestName(name);
@@ -314,8 +493,8 @@ export function App() {
 
   const navItems = [
     { id: 'home', label: 'Home', mobileLabel: 'Home', icon: <Home size={18} /> },
+    { id: 'tournaments', label: 'Online', mobileLabel: 'Online', icon: <Globe size={18} /> },
     { id: 'play', label: 'Play', mobileLabel: 'Play', icon: <Gamepad2 size={18} /> },
-    { id: 'tournaments', label: 'Tournaments', mobileLabel: 'Tourney', icon: <Trophy size={18} /> },
     { id: 'learn', label: 'Learn', mobileLabel: 'Learn', icon: <BookOpen size={18} /> },
     { id: 'stats', label: 'Profile', mobileLabel: 'Profile', icon: <BarChart3 size={18} /> },
   ] as const;
@@ -543,6 +722,7 @@ export function App() {
         <main style={{ flex: 1 }}>
           {page === 'home' && (
             <HomeView
+              playerId={playerId}
               playerName={playerName}
               isGuest={isGuest}
               playerRating={playerRating}
@@ -554,18 +734,18 @@ export function App() {
               onSelectKristelLevel={setKristelLevel}
               pieceStyle={pieceStyle}
               onChangePieceStyle={setPieceStyle}
-              onPlayVsBot={(quickPreset) => {
+              onlineRooms={onlineRooms}
+              tournaments={tournaments}
+              onOpenOnlineLobby={(tab = 'rooms') => {
+                setOnlineLobbyTab(tab);
+                setPage('tournaments');
+              }}
+              onQuickHostOnline={(min, inc) => handleHostOnlineRoom(min, inc, 'red')}
+              onJoinOnlineRoom={handleJoinOnlineRoom}
+              onPlayVsBot={() => {
                 setActiveTournamentMatch(null);
+                setQuickLaunchConfig(null);
                 setPlayMode('bot');
-                if (quickPreset) {
-                  setQuickLaunchConfig({
-                    presetId: quickPreset.presetId,
-                    untimed: Boolean(quickPreset.untimed),
-                    seq: Date.now(),
-                  });
-                } else {
-                  setQuickLaunchConfig(null);
-                }
                 setPage('play');
               }}
               onPlayPassAndPlay={() => {
@@ -574,7 +754,6 @@ export function App() {
                 setPlayMode('local');
                 setPage('play');
               }}
-              onOpenTournaments={() => setPage('tournaments')}
               onOpenLearn={() => setPage('learn')}
               onOpenProfile={() => setPage('stats')}
               onOpenAuth={() => setAuthModalOpen(true)}
@@ -597,6 +776,11 @@ export function App() {
               initialMode={playMode}
               quickLaunchConfig={quickLaunchConfig}
               activeTournamentMatch={activeTournamentMatch}
+              onOpenOnlineLobby={() => {
+                setActiveTournamentMatch(null);
+                setOnlineLobbyTab('rooms');
+                setPage('tournaments');
+              }}
               onReturnToTournament={() => {
                 setActiveTournamentMatch(null);
                 setPage('tournaments');
@@ -612,7 +796,16 @@ export function App() {
               playerRating={playerRating}
               avatarId={avatarId}
               isGuest={isGuest}
+              initialTab={onlineLobbyTab}
+              onlineRooms={onlineRooms}
               tournaments={tournaments}
+              unsyncedLocalCount={unsyncedLocalCount}
+              syncMessage={syncMessage}
+              onSyncLocalToCloud={handleSyncLocalTournaments}
+              onHostOnlineRoom={handleHostOnlineRoom}
+              onJoinOnlineRoom={handleJoinOnlineRoom}
+              onEnterOnlineRoom={(room) => enterRoomAsMatch(room, playerId)}
+              onCancelOnlineRoom={handleCancelOnlineRoom}
               onUpdateTournament={handleUpdateTournament}
               onStartTournamentMatch={(match) => {
                 if (match.opponentBotId) setSelectedBotId(match.opponentBotId);
@@ -629,8 +822,8 @@ export function App() {
               pieceStyle={pieceStyle}
               onStartPlay={() => {
                 setActiveTournamentMatch(null);
-                setPlayMode('bot');
-                setPage('play');
+                setOnlineLobbyTab('rooms');
+                setPage('tournaments');
               }}
             />
           )}
@@ -644,6 +837,10 @@ export function App() {
               stats={activeStats}
               matchHistory={matchHistory}
               selectedBotId={selectedBotId}
+              onPlayOnline={() => {
+                setOnlineLobbyTab('rooms');
+                setPage('tournaments');
+              }}
               onPlayVsBot={() => {
                 setActiveTournamentMatch(null);
                 setPlayMode('bot');
