@@ -212,6 +212,19 @@ export function App() {
     []
   );
 
+  const refreshLobbyFromCloud = useCallback(() => {
+    fetchTournamentsWithMetaAsync()
+      .then((res) => {
+        setTournaments(res.events);
+        setUnsyncedLocalCount(res.unsyncedLocalCount);
+      })
+      .catch(() => {});
+
+    fetchOnlineRoomsAsync()
+      .then((list) => setOnlineRooms(list))
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
     restoreSessionAsync()
       .then((acc) => {
@@ -223,49 +236,46 @@ export function App() {
       })
       .catch(() => {});
 
-    fetchTournamentsWithMetaAsync()
-      .then((res) => {
-        setTournaments(res.events);
-        setUnsyncedLocalCount(res.unsyncedLocalCount);
-      })
-      .catch(() => {});
+    refreshLobbyFromCloud();
 
-    fetchOnlineRoomsAsync()
-      .then((list) => setOnlineRooms(list))
-      .catch(() => {});
-
-    const unsubTourneys = subscribeTournaments((updated) => {
-      setTournaments(updated);
+    const unsubTourneys = subscribeTournaments(() => {
+      refreshLobbyFromCloud();
     });
     const unsubRooms = subscribeOnlineRooms((updated) => {
       setOnlineRooms(updated);
     });
 
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refreshLobbyFromCloud();
+    };
+    window.addEventListener('focus', refreshLobbyFromCloud);
+    document.addEventListener('visibilitychange', onVisibility);
+
+    const pollId = window.setInterval(refreshLobbyFromCloud, 12000);
+
     return () => {
       unsubTourneys();
       unsubRooms();
+      window.removeEventListener('focus', refreshLobbyFromCloud);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(pollId);
     };
-  }, []);
+  }, [refreshLobbyFromCloud]);
 
   // Sync any pre-Supabase local tournaments up to cloud once signed in
   useEffect(() => {
     if (!isOnlineConfigured || !account) return;
-    syncLocalTournamentsToCloudAsync(account.id)
+    syncLocalTournamentsToCloudAsync(account.id, account.username)
       .then((res) => {
         if (res.syncedCount > 0) {
           setSyncMessage(
             `Synced ${res.syncedCount} local tournament${res.syncedCount === 1 ? '' : 's'} to cloud.`
           );
-          fetchTournamentsWithMetaAsync()
-            .then((meta) => {
-              setTournaments(meta.events);
-              setUnsyncedLocalCount(meta.unsyncedLocalCount);
-            })
-            .catch(() => {});
+          refreshLobbyFromCloud();
         }
       })
       .catch(() => {});
-  }, [account]);
+  }, [account, refreshLobbyFromCloud]);
 
   // Auto-enter match when an opponent joins a 1v1 room you hosted
   useEffect(() => {
@@ -331,21 +341,19 @@ export function App() {
       setAuthModalOpen(true);
       return;
     }
-    const res = await syncLocalTournamentsToCloudAsync(account.id);
+    const res = await syncLocalTournamentsToCloudAsync(account.id, account.username);
     if (res.error) {
       setSyncMessage(`Sync error: ${res.error}`);
     } else if (res.syncedCount > 0) {
       setSyncMessage(
         `Synced ${res.syncedCount} local tournament${res.syncedCount === 1 ? '' : 's'} to cloud.`
       );
-      const meta = await fetchTournamentsWithMetaAsync();
-      setTournaments(meta.events);
-      setUnsyncedLocalCount(meta.unsyncedLocalCount);
+      refreshLobbyFromCloud();
     } else {
       setUnsyncedLocalCount(0);
       setSyncMessage('All local tournaments are already synced to cloud.');
     }
-  }, [account]);
+  }, [account, refreshLobbyFromCloud]);
 
   const handleHostOnlineRoom = useCallback(
     async (minutes: number, increment: number, side: Side = 'red') => {

@@ -238,7 +238,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         {tab === 'login' ? (
           <form onSubmit={handleLoginSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <label style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-muted)' }}>
-              {isOnlineConfigured ? 'Email' : 'Email or Username'}
+              Email or Username
               <input
                 type="text"
                 value={loginId}

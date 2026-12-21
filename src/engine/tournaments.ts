@@ -126,7 +126,8 @@ export async function upsertTournamentAsync(
 }
 
 export async function syncLocalTournamentsToCloudAsync(
-  authenticatedUserId?: string
+  authenticatedUserId?: string,
+  authenticatedUsername?: string
 ): Promise<{ syncedCount: number; error?: string }> {
   if (!isOnlineConfigured || !supabase) return { syncedCount: 0 };
   const local = loadLocalTournaments();
@@ -143,18 +144,56 @@ export async function syncLocalTournamentsToCloudAsync(
 
   let syncedCount = 0;
   let lastErr: string | undefined;
+  const updatedLocal = [...local];
+
   for (const ev of pending) {
-    const normalized: TournamentEvent =
-      authenticatedUserId && UUID_RE.test(authenticatedUserId)
-        ? {
-            ...ev,
-            hostId:
-              ev.hostId && UUID_RE.test(ev.hostId) ? ev.hostId : authenticatedUserId,
+    const canAdoptHost = authenticatedUserId && UUID_RE.test(authenticatedUserId);
+    const normalizedParticipants = canAdoptHost
+      ? ev.participants.map((p) => {
+          if (
+            p.isHuman &&
+            !UUID_RE.test(p.id) &&
+            (!authenticatedUsername ||
+              p.name.toLowerCase() === authenticatedUsername.toLowerCase() ||
+              p.id === ev.hostId)
+          ) {
+            return { ...p, id: authenticatedUserId };
           }
-        : ev;
+          return p;
+        })
+      : ev.participants;
+
+    const normalized: TournamentEvent = canAdoptHost
+      ? {
+          ...ev,
+          hostId: ev.hostId && UUID_RE.test(ev.hostId) ? ev.hostId : authenticatedUserId,
+          participants: normalizedParticipants,
+          pairings: ev.pairings.map((pair) => ({
+            ...pair,
+            redId:
+              pair.redId === ev.hostId && !UUID_RE.test(pair.redId)
+                ? authenticatedUserId
+                : pair.redId,
+            blueId:
+              pair.blueId === ev.hostId && !UUID_RE.test(pair.blueId)
+                ? authenticatedUserId
+                : pair.blueId,
+          })),
+        }
+      : ev;
+
     const res = await upsertTournamentAsync(normalized);
-    if (res.ok) syncedCount += 1;
-    else lastErr = res.error;
+    if (res.ok) {
+      syncedCount += 1;
+      const idx = updatedLocal.findIndex((item) => item.id === normalized.id);
+      if (idx !== -1) updatedLocal[idx] = normalized;
+    } else {
+      lastErr = res.error;
+    }
+  }
+
+  if (syncedCount > 0) {
+    saveLocalTournaments(updatedLocal);
   }
   return { syncedCount, error: lastErr };
 }
