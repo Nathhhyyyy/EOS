@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="28" fill="#262421" />
+  <circle cx="64" cy="64" r="50" fill="#18274a" stroke="#e8b62c" stroke-width="5" />
+  <path d="M 64 14 A 50 50 0 0 1 114 64 L 64 64 Z" fill="#c8323b" />
+  <path d="M 64 14 A 50 50 0 0 0 14 64 L 64 64 Z" fill="#2c4fa8" />
+  <circle cx="64" cy="64" r="34" fill="#ffffff" stroke="#18274a" stroke-width="4" />
+  <circle cx="64" cy="64" r="24" fill="#0f6a3b" />
+  <text x="64" y="72" text-anchor="middle" fill="#f8fafc" font-size="20" font-weight="900" font-family="sans-serif">EOS</text>
+</svg>

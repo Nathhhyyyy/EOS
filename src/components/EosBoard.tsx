@@ -1,0 +1,628 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  buildOccupancyMap,
+  COLS,
+  getTargetsInRange,
+  NEIGHBORS,
+  NUM_COLS,
+  NUM_ROWS,
+  Piece,
+  SPOT_BY_KEY,
+  SPOTS,
+  spotSvgCoords,
+} from '../engine/eos';
+import { PieceArtGroup, PieceStyle } from './PieceArt';
+
+export interface HintHighlight {
+  pieceId: string;
+  destKey: number | null;
+  targetIds: string[];
+}
+
+export interface CaptureEffect {
+  id: string;
+  spotKey: number;
+  points: number;
+  side: 'red' | 'blue';
+}
+
+export interface EosBoardProps {
+  pieces: readonly Piece[];
+  selectedPieceId: string | null;
+  lastMove: { fromKey: number; toKey: number } | null;
+  attackKeys: Set<number>;
+  advanceKeys: Set<number>;
+  capturableTargetIds: Set<string>;
+  threatenedSupremoIds?: Set<string>;
+  captureEffects?: readonly CaptureEffect[];
+  focusedSpotKey?: number | null;
+  hint?: HintHighlight | null;
+  pieceStyle?: PieceStyle;
+  flipped?: boolean;
+  interactive?: boolean;
+  turnSide?: 'red' | 'blue';
+  onSelectPiece?: (pieceId: string) => void;
+  onMoveToSpot?: (spotKey: number) => void;
+  onCaptureTarget?: (targetId: string) => void;
+  onDeselect?: () => void;
+  blurred?: boolean;
+}
+
+export const EosBoard: React.FC<EosBoardProps> = ({
+  pieces,
+  selectedPieceId,
+  lastMove,
+  attackKeys,
+  advanceKeys,
+  capturableTargetIds,
+  threatenedSupremoIds,
+  captureEffects = [],
+  focusedSpotKey = null,
+  hint = null,
+  pieceStyle = 'figurine',
+  flipped = false,
+  interactive = true,
+  turnSide,
+  onSelectPiece,
+  onMoveToSpot,
+  onCaptureTarget,
+  onDeselect,
+  blurred = false,
+}) => {
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const [hoveredMoveKey, setHoveredMoveKey] = useState<number | null>(null);
+  const [dragState, setDragState] = useState<{
+    pieceId: string;
+    x: number;
+    y: number;
+    startX: number;
+    startY: number;
+    moved: boolean;
+  } | null>(null);
+
+  const connectorLines = useMemo(() => {
+    const lines: { key: string; x1: number; y1: number; x2: number; y2: number }[] = [];
+    const seen = new Set<string>();
+    for (const spot of SPOTS) {
+      const p1 = spotSvgCoords(spot, flipped);
+      const nbs = NEIGHBORS.get(spot.key) || [];
+      for (const nbKey of nbs) {
+        const edgeId = spot.key < nbKey ? `${spot.key}-${nbKey}` : `${nbKey}-${spot.key}`;
+        if (seen.has(edgeId)) continue;
+        seen.add(edgeId);
+        const nbSpot = SPOT_BY_KEY.get(nbKey)!;
+        const p2 = spotSvgCoords(nbSpot, flipped);
+        lines.push({ key: edgeId, x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y });
+      }
+    }
+    return lines;
+  }, [flipped]);
+
+  const pieceBySpot = useMemo(() => {
+    const map = new Map<number, Piece>();
+    for (const p of pieces) map.set(p.spotKey, p);
+    return map;
+  }, [pieces]);
+
+  const colLabels = useMemo(() => {
+    const arr: { label: string; x: number }[] = [];
+    for (let c = 0; c < NUM_COLS; c++) {
+      const viewCol = flipped ? NUM_COLS - 1 - c : c;
+      arr.push({ label: COLS[c], x: 34 + viewCol * 40 });
+    }
+    return arr;
+  }, [flipped]);
+
+  const rowLabels = useMemo(() => {
+    const arr: { label: string; y: number }[] = [];
+    for (let r = 1; r <= NUM_ROWS; r++) {
+      const viewY = flipped ? 34 + (r - 1) * 40 : 34 + (NUM_ROWS - r) * 40;
+      arr.push({ label: String(r), y: viewY });
+    }
+    return arr;
+  }, [flipped]);
+
+  const hintArrow = useMemo(() => {
+    if (!hint || hint.destKey === null) return null;
+    const hp = pieces.find((p) => p.id === hint.pieceId);
+    if (!hp) return null;
+    const s1 = SPOT_BY_KEY.get(hp.spotKey);
+    const s2 = SPOT_BY_KEY.get(hint.destKey);
+    if (!s1 || !s2) return null;
+    return {
+      from: spotSvgCoords(s1, flipped),
+      to: spotSvgCoords(s2, flipped),
+    };
+  }, [hint, pieces, flipped]);
+
+  // Tactical Straight-Diagonal LOS Preview: when hovering a legal Attack dot,
+  // preview which enemies would sit in capture range from that circle!
+  const hoverLosPreview = useMemo(() => {
+    if (!interactive || !selectedPieceId || hoveredMoveKey === null) return null;
+    if (!attackKeys.has(hoveredMoveKey)) return null;
+    const piece = pieces.find((p) => p.id === selectedPieceId);
+    if (!piece) return null;
+    const destSpot = SPOT_BY_KEY.get(hoveredMoveKey);
+    if (!destSpot) return null;
+
+    const virtualPieces = pieces.map((p) =>
+      p.id === piece.id ? { ...p, spotKey: hoveredMoveKey, hasMoved: true } : p
+    );
+    const occ = buildOccupancyMap(virtualPieces);
+    const virtualPiece = virtualPieces.find((p) => p.id === piece.id)!;
+    const targets = getTargetsInRange(occ, virtualPiece);
+    if (targets.length === 0) return null;
+
+    const originPt = spotSvgCoords(destSpot, flipped);
+    const lines = targets.map((t) => {
+      const tSpot = SPOT_BY_KEY.get(t.spotKey)!;
+      const tPt = spotSvgCoords(tSpot, flipped);
+      return { id: t.id, x1: originPt.x, y1: originPt.y, x2: tPt.x, y2: tPt.y };
+    });
+
+    return {
+      targetIds: new Set(targets.map((t) => t.id)),
+      lines,
+    };
+  }, [interactive, selectedPieceId, hoveredMoveKey, attackKeys, pieces, flipped]);
+
+  // Convert client pointer position to SVG viewBox coordinates
+  const clientToSvg = (clientX: number, clientY: number) => {
+    const svg = svgRef.current;
+    if (!svg) return null;
+    const rect = svg.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return null;
+    const vx = -24 + ((clientX - rect.left) / rect.width) * 752;
+    const vy = -12 + ((clientY - rect.top) / rect.height) * 586;
+    return { x: vx, y: vy };
+  };
+
+  const findNearestLegalSpot = (svgX: number, svgY: number): number | null => {
+    let bestKey: number | null = null;
+    let bestDist = 30;
+    for (const spot of SPOTS) {
+      if (!attackKeys.has(spot.key) && !advanceKeys.has(spot.key)) continue;
+      const pt = spotSvgCoords(spot, flipped);
+      const d = Math.hypot(pt.x - svgX, pt.y - svgY);
+      if (d < bestDist) {
+        bestDist = d;
+        bestKey = spot.key;
+      }
+    }
+    return bestKey;
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (!dragState) return;
+    const pt = clientToSvg(e.clientX, e.clientY);
+    if (!pt) return;
+    const moved =
+      dragState.moved || Math.hypot(pt.x - dragState.startX, pt.y - dragState.startY) > 6;
+    setDragState((prev) => (prev ? { ...prev, x: pt.x, y: pt.y, moved } : null));
+    const snap = findNearestLegalSpot(pt.x, pt.y);
+    setHoveredMoveKey(snap);
+  };
+
+  const handlePointerUp = () => {
+    if (!dragState) return;
+    if (dragState.moved && onMoveToSpot) {
+      const snap = findNearestLegalSpot(dragState.x, dragState.y);
+      if (snap !== null && (attackKeys.has(snap) || advanceKeys.has(snap))) {
+        onMoveToSpot(snap);
+      }
+    }
+    setDragState(null);
+    setHoveredMoveKey(null);
+  };
+
+  return (
+    <svg
+      ref={svgRef}
+      id="board"
+      viewBox="-24 -12 752 586"
+      role="img"
+      aria-label="EOS Philippine Chess Board"
+      style={{
+        width: '100%',
+        height: 'auto',
+        display: 'block',
+        userSelect: 'none',
+        touchAction: dragState ? 'none' : 'manipulation',
+        filter: blurred ? 'blur(3.5px) brightness(0.75)' : 'none',
+        transition: 'filter 200ms ease',
+      }}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && interactive && onDeselect) {
+          onDeselect();
+        }
+      }}
+    >
+      <defs>
+        <radialGradient id="eosFeltGrad" cx="50%" cy="50%" r="65%">
+          <stop offset="0%" stopColor="#13814a" />
+          <stop offset="100%" stopColor="#0a4f2b" />
+        </radialGradient>
+        <radialGradient id="eosDiscGrad" cx="35%" cy="30%" r="70%">
+          <stop offset="0%" stopColor="#ffffff" />
+          <stop offset="100%" stopColor="#e4e3d8" />
+        </radialGradient>
+        <filter id="pieceShadow" x="-25%" y="-25%" width="150%" height="150%">
+          <feDropShadow dx="0" dy="2.2" stdDeviation="2.2" floodColor="rgba(0,0,0,0.34)" />
+        </filter>
+        <marker
+          id="hintArrowHead"
+          markerWidth="7"
+          markerHeight="7"
+          refX="5"
+          refY="3.5"
+          orient="auto"
+        >
+          <polygon points="0 0, 7 3.5, 0 7" fill="#38bdf8" />
+        </marker>
+      </defs>
+
+      {/* Outer board coordinate gutter */}
+      <rect
+        x="-24"
+        y="-12"
+        width="752"
+        height="586"
+        rx="18"
+        fill="#082e1b"
+        stroke="rgba(232,182,44,0.28)"
+        strokeWidth="1.5"
+      />
+
+      {/* Green Felt Surface */}
+      <rect
+        x="0"
+        y="0"
+        width="708"
+        height="548"
+        rx="12"
+        fill="url(#eosFeltGrad)"
+        stroke="rgba(255,255,255,0.12)"
+        strokeWidth="1"
+        onClick={() => {
+          if (interactive && onDeselect) onDeselect();
+        }}
+      />
+
+      {/* Coordinate labels */}
+      <g
+        fill="rgba(238,242,247,0.62)"
+        fontSize="10.5"
+        fontWeight="700"
+        fontFamily="JetBrains Mono, monospace"
+      >
+        {colLabels.map((c) => (
+          <text key={c.label} x={c.x} y={565} textAnchor="middle">
+            {c.label}
+          </text>
+        ))}
+        {rowLabels.map((r) => (
+          <text key={r.label} x={-12} y={r.y + 3.5} textAnchor="middle">
+            {r.label}
+          </text>
+        ))}
+      </g>
+
+      {/* Diagonal lattice connector lines */}
+      <g stroke="rgba(255,255,255,0.18)" strokeWidth="2.2" strokeLinecap="round">
+        {connectorLines.map((line) => (
+          <line key={line.key} x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2} />
+        ))}
+      </g>
+
+      {/* 111 Empty circle discs + move indicators */}
+      {SPOTS.map((spot) => {
+        const { x, y } = spotSvgCoords(spot, flipped);
+        const occupant = pieceBySpot.get(spot.key);
+        const isLastMoveSpot =
+          lastMove !== null &&
+          (lastMove.fromKey === spot.key || lastMove.toKey === spot.key);
+        const isSelectedSpot = occupant !== undefined && occupant.id === selectedPieceId;
+        const isHintDest = hint?.destKey === spot.key;
+        const isHintPieceSpot = occupant !== undefined && hint?.pieceId === occupant.id;
+        const isAttackDest = attackKeys.has(spot.key);
+        const isAdvanceDest = advanceKeys.has(spot.key);
+        const isHoveredDest = hoveredMoveKey === spot.key && (isAttackDest || isAdvanceDest);
+        const isKeyboardFocused = focusedSpotKey === spot.key;
+        const canClickMove = interactive && (isAttackDest || isAdvanceDest);
+
+        return (
+          <g
+            key={spot.key}
+            data-k={spot.key}
+            data-coord={spot.coord}
+            style={{ cursor: canClickMove ? 'pointer' : 'default' }}
+            onPointerEnter={() => {
+              if (canClickMove) setHoveredMoveKey(spot.key);
+            }}
+            onPointerLeave={() => {
+              if (hoveredMoveKey === spot.key) setHoveredMoveKey(null);
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (!interactive) return;
+              if (canClickMove && onMoveToSpot) {
+                setHoveredMoveKey(null);
+                onMoveToSpot(spot.key);
+              } else if (!occupant && onDeselect) {
+                onDeselect();
+              }
+            }}
+          >
+            <circle
+              cx={x}
+              cy={y}
+              r={26.5}
+              fill={
+                isSelectedSpot
+                  ? '#f6dc8a'
+                  : isHoveredDest
+                    ? '#fef3c7'
+                    : isHintPieceSpot || isHintDest
+                      ? '#bae6fd'
+                      : 'url(#eosDiscGrad)'
+              }
+              stroke={
+                isKeyboardFocused
+                  ? '#38bdf8'
+                  : isHintPieceSpot || isHintDest
+                    ? '#0284c7'
+                    : isSelectedSpot || isLastMoveSpot
+                      ? '#e8b62c'
+                      : '#b9bcae'
+              }
+              strokeWidth={
+                isKeyboardFocused
+                  ? 3.2
+                  : isHintPieceSpot || isHintDest || isSelectedSpot || isLastMoveSpot
+                    ? 2.6
+                    : 1
+              }
+            />
+
+            {/* Attack destination: solid gold dot */}
+            {isAttackDest && (
+              <circle
+                cx={x}
+                cy={y}
+                r={isHoveredDest ? 9.5 : 7.5}
+                fill="#d9a21b"
+                stroke="#8a6408"
+                strokeWidth={1.6}
+              />
+            )}
+
+            {/* Advance destination: dashed dark-green ring */}
+            {isAdvanceDest && (
+              <circle
+                cx={x}
+                cy={y}
+                r={isHoveredDest ? 12 : 10.5}
+                fill="rgba(15, 106, 59, 0.12)"
+                stroke="#0f6a3b"
+                strokeWidth={2.5}
+                strokeDasharray="4 3"
+              />
+            )}
+
+            {/* Invisible wider hit target for smooth clicking */}
+            {canClickMove && <circle cx={x} cy={y} r={26.5} fill="transparent" />}
+          </g>
+        );
+      })}
+
+      {/* Tactical Straight-Diagonal Line-of-Sight Preview */}
+      {hoverLosPreview && (
+        <g pointerEvents="none">
+          {hoverLosPreview.lines.map((ln) => (
+            <line
+              key={ln.id}
+              x1={ln.x1}
+              y1={ln.y1}
+              x2={ln.x2}
+              y2={ln.y2}
+              stroke="#fb7185"
+              strokeWidth={2.8}
+              strokeDasharray="5 4"
+              opacity={0.88}
+            />
+          ))}
+        </g>
+      )}
+
+      {/* Coach Hint Arrow */}
+      {hintArrow && (
+        <line
+          x1={hintArrow.from.x}
+          y1={hintArrow.from.y}
+          x2={hintArrow.to.x}
+          y2={hintArrow.to.y}
+          stroke="#38bdf8"
+          strokeWidth={4}
+          strokeLinecap="round"
+          strokeDasharray="6 4"
+          markerEnd="url(#hintArrowHead)"
+          opacity={0.9}
+          pointerEvents="none"
+        />
+      )}
+
+      {/* Pieces (sorted so dragged/selected piece renders on top) */}
+      {pieces.map((piece) => {
+        const spot = SPOT_BY_KEY.get(piece.spotKey);
+        if (!spot) return null;
+        const basePt = spotSvgCoords(spot, flipped);
+        const isDraggingThis = dragState?.pieceId === piece.id && dragState.moved;
+        const x = isDraggingThis ? dragState.x : basePt.x;
+        const y = isDraggingThis ? dragState.y : basePt.y;
+
+        const isSelected = piece.id === selectedPieceId;
+        const isCapturable = capturableTargetIds.has(piece.id);
+        const isLosPreviewTarget = hoverLosPreview?.targetIds.has(piece.id) ?? false;
+        const isSupremoThreatened = threatenedSupremoIds?.has(piece.id) ?? false;
+        const isHintTarget = hint?.targetIds.includes(piece.id) ?? false;
+        const isOwnTurnPiece = turnSide === piece.side;
+        const isClickable =
+          interactive && (isCapturable || (isOwnTurnPiece && Boolean(onSelectPiece)));
+
+        return (
+          <g
+            key={piece.id}
+            data-piece={piece.id}
+            className={`eos-piece-node${isDraggingThis ? ' eos-dragging' : ''}`}
+            style={{
+              transform: `translate(${x}px, ${y}px)`,
+              cursor: isDraggingThis ? 'grabbing' : isClickable ? 'pointer' : 'default',
+              pointerEvents: isDraggingThis ? 'none' : 'auto',
+            }}
+            onPointerDown={(e) => {
+              if (!interactive || !isOwnTurnPiece || isCapturable) return;
+              const pt = clientToSvg(e.clientX, e.clientY);
+              if (!pt) return;
+              if (onSelectPiece && piece.id !== selectedPieceId) {
+                onSelectPiece(piece.id);
+              }
+              setDragState({
+                pieceId: piece.id,
+                x: basePt.x,
+                y: basePt.y,
+                startX: pt.x,
+                startY: pt.y,
+                moved: false,
+              });
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (!interactive) return;
+              if (isCapturable && onCaptureTarget) {
+                onCaptureTarget(piece.id);
+              } else if (isOwnTurnPiece && onSelectPiece) {
+                onSelectPiece(piece.id);
+              }
+            }}
+          >
+            {/* Supremo danger aura */}
+            {isSupremoThreatened && (
+              <circle
+                cx={0}
+                cy={0}
+                r={26.5}
+                fill="rgba(244, 63, 94, 0.22)"
+                stroke="#f43f5e"
+                strokeWidth={2.5}
+                className="eos-danger-aura"
+                pointerEvents="none"
+              />
+            )}
+
+            {/* Hit disc so clicking anywhere on the piece silhouette registers */}
+            <circle cx={0} cy={0} r={22} fill="transparent" />
+
+            <g
+              filter="url(#pieceShadow)"
+              className={`eos-piece-inner${isSelected ? ' eos-is-selected' : ''}${
+                isClickable ? ' eos-can-interact' : ''
+              }`}
+            >
+              <PieceArtGroup
+                type={piece.type}
+                side={piece.side}
+                pieceStyle={pieceStyle}
+                isSelected={isSelected}
+                uid={piece.id}
+              />
+            </g>
+
+            {/* LOS Hover Preview Target Ring */}
+            {isLosPreviewTarget && !isCapturable && (
+              <circle
+                cx={0}
+                cy={0}
+                r={25}
+                fill="rgba(251, 113, 133, 0.16)"
+                stroke="#fb7185"
+                strokeWidth={2.6}
+                strokeDasharray="4 3"
+                pointerEvents="none"
+              />
+            )}
+
+            {/* Hint target highlight */}
+            {isHintTarget && !isCapturable && (
+              <circle
+                cx={0}
+                cy={0}
+                r={25}
+                fill="none"
+                stroke="#38bdf8"
+                strokeWidth={2.5}
+                strokeDasharray="4 3"
+                pointerEvents="none"
+              />
+            )}
+
+            {/* Capturable enemy pulsing crosshair target */}
+            {isCapturable && (
+              <g className="eos-target-pulse" pointerEvents="none">
+                <circle
+                  cx={0}
+                  cy={0}
+                  r={25}
+                  fill="rgba(255, 46, 58, 0.14)"
+                  stroke="#ff2e3a"
+                  strokeWidth={3.2}
+                />
+                <line x1={-28} y1={0} x2={-21} y2={0} stroke="#ff2e3a" strokeWidth={2.6} strokeLinecap="round" />
+                <line x1={21} y1={0} x2={28} y2={0} stroke="#ff2e3a" strokeWidth={2.6} strokeLinecap="round" />
+                <line x1={0} y1={-28} x2={0} y2={-21} stroke="#ff2e3a" strokeWidth={2.6} strokeLinecap="round" />
+                <line x1={0} y1={21} x2={0} y2={28} stroke="#ff2e3a" strokeWidth={2.6} strokeLinecap="round" />
+              </g>
+            )}
+          </g>
+        );
+      })}
+
+      {/* Capture Impact Bursts + Floating Score Popups */}
+      {captureEffects.map((fx) => {
+        const spot = SPOT_BY_KEY.get(fx.spotKey);
+        if (!spot) return null;
+        const { x, y } = spotSvgCoords(spot, flipped);
+        const color = fx.side === 'red' ? '#fda4af' : '#93c5fd';
+        return (
+          <g key={fx.id} transform={`translate(${x}, ${y})`} pointerEvents="none">
+            <circle
+              cx={0}
+              cy={0}
+              r={18}
+              fill="none"
+              stroke="#fde047"
+              className="eos-capture-burst"
+            />
+            <text
+              x={0}
+              y={-6}
+              textAnchor="middle"
+              fill={color}
+              stroke="#09111e"
+              strokeWidth={3}
+              paintOrder="stroke"
+              fontSize="14"
+              fontWeight="900"
+              fontFamily="JetBrains Mono, monospace"
+              className="eos-score-float"
+            >
+              +{fx.points}
+            </text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+};
