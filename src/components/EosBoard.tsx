@@ -7,6 +7,7 @@ import {
   NUM_COLS,
   NUM_ROWS,
   Piece,
+  PieceType,
   SPOT_BY_KEY,
   SPOTS,
   spotSvgCoords,
@@ -38,10 +39,13 @@ export interface EosBoardProps {
   focusedSpotKey?: number | null;
   hint?: HintHighlight | null;
   pieceStyle?: PieceStyle;
+  showLabels?: boolean;
+  highlightType?: PieceType | null;
   flipped?: boolean;
   interactive?: boolean;
   turnSide?: 'red' | 'blue';
   onSelectPiece?: (pieceId: string) => void;
+  onInspectPiece?: (piece: Piece | null) => void;
   onMoveToSpot?: (spotKey: number) => void;
   onCaptureTarget?: (targetId: string) => void;
   onDeselect?: () => void;
@@ -60,10 +64,13 @@ export const EosBoard: React.FC<EosBoardProps> = ({
   focusedSpotKey = null,
   hint = null,
   pieceStyle = 'figurine',
+  showLabels = true,
+  highlightType = null,
   flipped = false,
   interactive = true,
   turnSide,
   onSelectPiece,
+  onInspectPiece,
   onMoveToSpot,
   onCaptureTarget,
   onDeselect,
@@ -73,6 +80,7 @@ export const EosBoard: React.FC<EosBoardProps> = ({
   const handledByPointerRef = useRef<{ pieceId: string; shouldSkipClick: boolean } | null>(null);
   const lastDragEndMsRef = useRef<number>(0);
   const [hoveredMoveKey, setHoveredMoveKey] = useState<number | null>(null);
+  const [hoveredPieceId, setHoveredPieceId] = useState<string | null>(null);
   const [dragState, setDragState] = useState<{
     pieceId: string;
     x: number;
@@ -105,6 +113,21 @@ export const EosBoard: React.FC<EosBoardProps> = ({
     for (const p of pieces) map.set(p.spotKey, p);
     return map;
   }, [pieces]);
+
+  // Render highlighted, hovered, selected, or dragged pieces last so they sit cleanly on top
+  const orderedPieces = useMemo(() => {
+    if (!highlightType && !selectedPieceId && !hoveredPieceId && !dragState) {
+      return pieces;
+    }
+    const rankOf = (p: Piece) => {
+      if (dragState?.pieceId === p.id) return 4;
+      if (p.id === selectedPieceId) return 3;
+      if (p.id === hoveredPieceId) return 2;
+      if (highlightType && p.type === highlightType) return 1;
+      return 0;
+    };
+    return [...pieces].sort((a, b) => rankOf(a) - rankOf(b));
+  }, [pieces, highlightType, selectedPieceId, hoveredPieceId, dragState]);
 
   const colLabels = useMemo(() => {
     const arr: { label: string; x: number }[] = [];
@@ -482,8 +505,8 @@ export const EosBoard: React.FC<EosBoardProps> = ({
         />
       )}
 
-      {/* Pieces (sorted so dragged/selected piece renders on top) */}
-      {pieces.map((piece) => {
+      {/* Pieces (sorted so highlighted/hovered/selected/dragged piece renders on top) */}
+      {orderedPieces.map((piece) => {
         const spot = SPOT_BY_KEY.get(piece.spotKey);
         if (!spot) return null;
         const basePt = spotSvgCoords(spot, flipped);
@@ -492,6 +515,10 @@ export const EosBoard: React.FC<EosBoardProps> = ({
         const y = isDraggingThis ? dragState.y : basePt.y;
 
         const isSelected = piece.id === selectedPieceId;
+        const isHovered = piece.id === hoveredPieceId;
+        const matchesTypeFilter = highlightType !== null && piece.type === highlightType;
+        const isDimmed = highlightType !== null && piece.type !== highlightType && !isSelected && !isHovered;
+        const isHighlighted = matchesTypeFilter || isHovered;
         const isCapturable = capturableTargetIds.has(piece.id);
         const isLosPreviewTarget = hoverLosPreview?.targetIds.has(piece.id) ?? false;
         const isSupremoThreatened = threatenedSupremoIds?.has(piece.id) ?? false;
@@ -504,14 +531,24 @@ export const EosBoard: React.FC<EosBoardProps> = ({
           <g
             key={piece.id}
             data-piece={piece.id}
-            className={`eos-piece-node${isDraggingThis ? ' eos-dragging' : ''}`}
+            className={`eos-piece-node${isDraggingThis ? ' eos-dragging' : ''}${
+              isDimmed ? ' eos-piece-dimmed' : ''
+            }`}
             style={{
               transform: `translate(${x}px, ${y}px)`,
-              cursor: isDraggingThis ? 'grabbing' : isClickable ? 'pointer' : 'default',
+              cursor: isDraggingThis ? 'grabbing' : isClickable ? 'pointer' : 'help',
               pointerEvents: isDraggingThis ? 'none' : 'auto',
               touchAction: interactive && isOwnTurnPiece && !isCapturable ? 'none' : 'manipulation',
             }}
+            onPointerEnter={() => {
+              setHoveredPieceId(piece.id);
+              onInspectPiece?.(piece);
+            }}
+            onPointerLeave={() => {
+              setHoveredPieceId((prev) => (prev === piece.id ? null : prev));
+            }}
             onPointerDown={(e) => {
+              onInspectPiece?.(piece);
               if (!interactive || !isOwnTurnPiece || isCapturable) return;
               const pt = clientToSvg(e.clientX, e.clientY);
               if (!pt) return;
@@ -534,6 +571,7 @@ export const EosBoard: React.FC<EosBoardProps> = ({
             }}
             onClick={(e) => {
               e.stopPropagation();
+              onInspectPiece?.(piece);
               if (!interactive) return;
               if (isCapturable && onCaptureTarget) {
                 handledByPointerRef.current = null;
@@ -548,6 +586,19 @@ export const EosBoard: React.FC<EosBoardProps> = ({
               }
             }}
           >
+            {/* Highlight spotlight ring (when hovered or matching rank filter) */}
+            {isHighlighted && !isCapturable && (
+              <circle
+                cx={0}
+                cy={0}
+                r={26}
+                fill={matchesTypeFilter ? 'rgba(56, 189, 248, 0.2)' : 'rgba(253, 224, 71, 0.14)'}
+                stroke={matchesTypeFilter ? '#38bdf8' : '#fde047'}
+                strokeWidth={2.4}
+                pointerEvents="none"
+              />
+            )}
+
             {/* Supremo danger aura */}
             {isSupremoThreatened && (
               <circle
@@ -568,14 +619,16 @@ export const EosBoard: React.FC<EosBoardProps> = ({
             <g
               filter="url(#pieceShadow)"
               className={`eos-piece-inner${isSelected ? ' eos-is-selected' : ''}${
-                isClickable ? ' eos-can-interact' : ''
-              }`}
+                isHighlighted ? ' eos-is-highlighted' : ''
+              }${isClickable ? ' eos-can-interact' : ''}`}
             >
               <PieceArtGroup
                 type={piece.type}
                 side={piece.side}
                 pieceStyle={pieceStyle}
                 isSelected={isSelected}
+                isHighlighted={isHighlighted}
+                showLabels={showLabels}
                 uid={piece.id}
               />
             </g>

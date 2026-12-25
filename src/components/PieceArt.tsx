@@ -8,6 +8,8 @@ interface PieceArtProps {
   side: Side;
   pieceStyle?: PieceStyle;
   isSelected?: boolean;
+  isHighlighted?: boolean;
+  showLabels?: boolean;
   uid?: string;
 }
 
@@ -173,6 +175,8 @@ export const PieceArtGroup: React.FC<PieceArtProps> = ({
   side,
   pieceStyle = 'figurine',
   isSelected = false,
+  isHighlighted = false,
+  showLabels = false,
   uid = 'p',
 }) => {
   const def = PIECE_DEFS[type];
@@ -180,9 +184,12 @@ export const PieceArtGroup: React.FC<PieceArtProps> = ({
 
   const gradId = `eos-grad-${side}-${uid}`;
   const midColor = isRed ? '#c8323b' : '#2c4fa8';
-  const topColor = isRed ? '#ef4d58' : '#4a75e8';
+  const topColor = isRed ? '#f45863' : '#4f7cf0';
   const botColor = isRed ? '#84161e' : '#152863';
-  const outlineColor = isSelected ? '#fde047' : isRed ? '#480b10' : '#0b163b';
+  const outlineColor =
+    isSelected || isHighlighted ? '#fde047' : isRed ? '#480b10' : '#0b163b';
+  const haloColor =
+    isSelected || isHighlighted ? '#fde047' : 'rgba(255, 255, 255, 0.92)';
 
   const dotOffsets =
     def.captureRange === 1
@@ -203,15 +210,15 @@ export const PieceArtGroup: React.FC<PieceArtProps> = ({
           cy={0}
           r={20.5}
           fill={midColor}
-          stroke={isSelected ? '#f6dc8a' : strokeColor}
-          strokeWidth={isSelected ? 2.6 : 2}
+          stroke={isSelected || isHighlighted ? '#f6dc8a' : strokeColor}
+          strokeWidth={isSelected || isHighlighted ? 2.8 : 2}
         />
         <circle
           cx={0}
           cy={0}
           r={16.5}
           fill="none"
-          stroke="rgba(255,255,255,0.35)"
+          stroke="rgba(255,255,255,0.4)"
           strokeWidth={1.1}
         />
         <text
@@ -261,70 +268,94 @@ export const PieceArtGroup: React.FC<PieceArtProps> = ({
         <circle
           cx={0}
           cy={0}
-          r={24}
-          fill="rgba(232, 182, 44, 0.09)"
+          r={24.5}
+          fill="rgba(232, 182, 44, 0.12)"
           stroke="#ebb938"
-          strokeWidth={2.2}
+          strokeWidth={2.5}
         />
       )}
 
       {/* Grounding pedestal shadow */}
-      <ellipse cx={0} cy={19} rx={12.5} ry={2.4} fill="rgba(0,0,0,0.28)" />
+      <ellipse cx={0} cy={19.6} rx={13} ry={2.4} fill="rgba(0,0,0,0.28)" />
 
-      {/* Outer totemic piece silhouette */}
-      <path
-        d={path}
-        fill={`url(#${gradId})`}
-        fillRule="evenodd"
-        stroke={outlineColor}
-        strokeWidth={isSelected ? 2.1 : 1.4}
-        strokeLinejoin="round"
-        strokeLinecap="round"
-      />
+      {/* Larger, high-contrast piece body with crisp bright rim */}
+      <g transform="translate(0, -1) scale(1.11)">
+        {/* Crisp outer rim halo so silhouettes stay distinct against the circle */}
+        <path
+          d={path}
+          fill="none"
+          stroke={haloColor}
+          strokeWidth={isSelected || isHighlighted ? 4.2 : 3.1}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+        />
 
-      {/* Subtle sculpted crest highlight */}
-      <path
-        d="M -4.2 15.8 L 4.2 15.8"
-        stroke={isRed ? 'rgba(255,220,222,0.35)' : 'rgba(215,232,255,0.35)'}
-        strokeWidth={1.1}
-        strokeLinecap="round"
-      />
+        {/* Outer totemic piece silhouette */}
+        <path
+          d={path}
+          fill={`url(#${gradId})`}
+          fillRule="evenodd"
+          stroke={outlineColor}
+          strokeWidth={isSelected || isHighlighted ? 1.9 : 1.35}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+        />
+
+        {/* Clean engraved rank code across pedestal when Labels is enabled */}
+        {showLabels && (
+          <text
+            x={0}
+            y={15.6}
+            textAnchor="middle"
+            fill="#ffffff"
+            stroke={isRed ? '#580d14' : '#0c1942'}
+            strokeWidth={2.2}
+            paintOrder="stroke"
+            fontSize="6.7"
+            fontWeight="900"
+            fontFamily="JetBrains Mono, monospace"
+            letterSpacing="0.3"
+          >
+            {def.code}
+          </text>
+        )}
+      </g>
 
       {/* Capture-range pips cleanly anchored directly below the flat base */}
-      <g transform="translate(0, 21.8)">
+      <g transform="translate(0, 22)">
         <rect
-          x={-(dotOffsets.length * 4 + 3)}
-          y={-3.1}
-          width={(dotOffsets.length * 4 + 3) * 2}
-          height={6.2}
-          rx={3.1}
+          x={-(dotOffsets.length * 4.2 + 3.2)}
+          y={-3.3}
+          width={(dotOffsets.length * 4.2 + 3.2) * 2}
+          height={6.6}
+          rx={3.3}
           fill="#11161f"
-          stroke="rgba(255,255,255,0.28)"
-          strokeWidth={0.7}
+          stroke="rgba(255,255,255,0.34)"
+          strokeWidth={0.75}
         />
         {dotOffsets.map((dx, idx) => (
-          <circle key={idx} cx={dx} cy={0} r={1.55} fill="#fde047" />
+          <circle key={idx} cx={dx} cy={0} r={1.7} fill="#fde047" />
         ))}
       </g>
 
       {/* Attack-step badge (1, 2, or 1·2) at top-right */}
-      <g transform="translate(14.5, -14.5)">
+      <g transform="translate(15, -15)">
         <rect
-          x={type === 'SU' ? -9.5 : -7}
-          y={-6}
-          width={type === 'SU' ? 19 : 14}
-          height={11.5}
-          rx={5.75}
+          x={type === 'SU' ? -10 : -7.5}
+          y={-6.2}
+          width={type === 'SU' ? 20 : 15}
+          height={12.4}
+          rx={6.2}
           fill="#11161f"
-          stroke={type === 'SU' ? '#ebb938' : 'rgba(255,255,255,0.45)'}
-          strokeWidth={1}
+          stroke={type === 'SU' ? '#ebb938' : 'rgba(255,255,255,0.55)'}
+          strokeWidth={1.1}
         />
         <text
           x={0}
-          y={2.4}
+          y={2.6}
           textAnchor="middle"
           fill="#ffffff"
-          fontSize="7.2"
+          fontSize="7.8"
           fontWeight="800"
           fontFamily="JetBrains Mono, monospace"
         >

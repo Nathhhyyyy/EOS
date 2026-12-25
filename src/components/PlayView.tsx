@@ -13,6 +13,7 @@ import {
   Play,
   RotateCcw,
   Sliders,
+  Tags,
   Trophy,
   Undo2,
   Users,
@@ -38,7 +39,10 @@ import {
   moveSelectedPiece,
   MoveLogEntry,
   opponentOf,
+  Piece,
   PIECE_DEFS,
+  PIECE_ORDER,
+  PieceType,
   selectPiece,
   Side,
   SPOT_BY_KEY,
@@ -60,7 +64,7 @@ import {
 } from '../utils/sound';
 import { BotAvatar, UserAvatarBadge } from './BotAvatar';
 import { CaptureEffect, EosBoard, HintHighlight } from './EosBoard';
-import { PieceStyle } from './PieceArt';
+import { PieceIcon, PieceStyle } from './PieceArt';
 import { MiniPieceToken, RulesPanel } from './RulesPanel';
 import { MatchRecord } from './StatsView';
 
@@ -211,6 +215,28 @@ export const PlayView: React.FC<PlayViewProps> = ({
   const [untimed, setUntimed] = useState<boolean>(false);
   const [gameStarted, setGameStarted] = useState<boolean>(true);
   const [boardZoomed, setBoardZoomed] = useState<boolean>(false);
+  const [showPieceLabels, setShowPieceLabels] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('eos_piece_labels');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
+  const [highlightType, setHighlightType] = useState<PieceType | null>(null);
+  const [inspectedPiece, setInspectedPiece] = useState<Piece | null>(null);
+
+  const togglePieceLabels = useCallback(() => {
+    setShowPieceLabels((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('eos_piece_labels', next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
   const [clocksMs, setClocksMs] = useState<{ red: number; blue: number }>({
     red: (activeTournamentMatch?.minutes ?? 10) * 60 * 1000,
     blue: (activeTournamentMatch?.minutes ?? 10) * 60 * 1000,
@@ -1472,6 +1498,39 @@ export const PlayView: React.FC<PlayViewProps> = ({
     </div>
   ) : null;
 
+  const focusedPiece = useMemo(() => {
+    if (gameState.selectedPieceId) {
+      const sel = displayedSnapshot.pieces.find((p) => p.id === gameState.selectedPieceId);
+      if (sel) return sel;
+    }
+    if (inspectedPiece) {
+      return displayedSnapshot.pieces.find((p) => p.id === inspectedPiece.id) ?? inspectedPiece;
+    }
+    return null;
+  }, [gameState.selectedPieceId, inspectedPiece, displayedSnapshot.pieces]);
+
+  const previewMeta = useMemo(() => {
+    if (focusedPiece) {
+      const def = PIECE_DEFS[focusedPiece.type];
+      const spot = SPOT_BY_KEY.get(focusedPiece.spotKey);
+      return {
+        type: focusedPiece.type,
+        side: focusedPiece.side,
+        def,
+        coord: spot?.coord ?? null,
+      };
+    }
+    if (highlightType) {
+      return {
+        type: highlightType,
+        side: gameState.turn,
+        def: PIECE_DEFS[highlightType],
+        coord: null,
+      };
+    }
+    return null;
+  }, [focusedPiece, highlightType, gameState.turn]);
+
   return (
     <div className="eos-play-shell">
       {activeTournamentMatch && (
@@ -1528,14 +1587,19 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   focusedSpotKey={boardInteractive ? focusedSpotKey : null}
                   hint={isReviewingHistory ? null : hint}
                   pieceStyle={pieceStyle}
+                  showLabels={showPieceLabels}
+                  highlightType={highlightType}
                   flipped={flipped}
                   interactive={boardInteractive}
                   turnSide={gameState.turn}
                   onSelectPiece={handleSelectPiece}
+                  onInspectPiece={setInspectedPiece}
                   onMoveToSpot={handleMoveToSpot}
                   onCaptureTarget={handleCaptureTarget}
                   onDeselect={() => {
                     setFocusedSpotKey(null);
+                    setInspectedPiece(null);
+                    setHighlightType(null);
                     if (boardInteractive && gameState.phase === 'IDLE') {
                       setGameState((prev) => selectPiece(prev, null));
                     }
@@ -1654,10 +1718,107 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
           {renderHudBar(bottomSide)}
 
+          {/* Piece Spotlight & Magnified Inspector Bar */}
+          <div
+            className="eos-glass"
+            style={{
+              borderRadius: '12px',
+              padding: '7px 10px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '7px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+                <span className="mono" style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', marginRight: '2px' }}>
+                  SPOTLIGHT:
+                </span>
+                {PIECE_ORDER.map((code) => {
+                  const active = highlightType === code;
+                  return (
+                    <button
+                      key={code}
+                      onClick={() => setHighlightType((cur) => (cur === code ? null : code))}
+                      title={`Highlight all ${PIECE_DEFS[code].name}s`}
+                      className="mono"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        padding: '4px 7px',
+                        borderRadius: '8px',
+                        border: active ? '1.5px solid var(--emerald-bright)' : '1px solid var(--border)',
+                        background: active ? 'var(--emerald-soft)' : 'var(--bg-elev)',
+                        color: active ? 'var(--emerald-bright)' : 'var(--text)',
+                        fontSize: '0.7rem',
+                        fontWeight: 800,
+                      }}
+                    >
+                      <MiniPieceToken type={code} side={gameState.turn} pieceStyle={pieceStyle} size={15} />
+                      {code}
+                    </button>
+                  );
+                })}
+                {highlightType && (
+                  <button
+                    onClick={() => setHighlightType(null)}
+                    className="eos-pill-btn mono"
+                    style={{ padding: '4px 7px', fontSize: '0.68rem' }}
+                  >
+                    All
+                  </button>
+                )}
+              </div>
+
+              {previewMeta && (
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '9px',
+                    padding: '3px 9px',
+                    borderRadius: '10px',
+                    background: 'var(--bg-elev)',
+                    border: '1px solid var(--border-strong)',
+                  }}
+                >
+                  <PieceIcon
+                    type={previewMeta.type}
+                    side={previewMeta.side}
+                    pieceStyle={pieceStyle}
+                    size={38}
+                  />
+                  <div style={{ lineHeight: 1.25 }}>
+                    <div style={{ fontSize: '0.8rem', fontWeight: 800 }}>
+                      {previewMeta.def.code} · {previewMeta.def.name}
+                      {previewMeta.coord ? ` (${previewMeta.coord})` : ''}
+                    </div>
+                    <div className="mono" style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                      {previewMeta.def.points} pts · Step {previewMeta.def.stepLabel} · Range {previewMeta.def.captureRange}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
           {agreementBanner}
 
           {/* Instant Phone Action Strip right under the board */}
           <div className="eos-mobile-only-bar">
+            <button
+              onClick={togglePieceLabels}
+              className="eos-pill-btn"
+              style={{
+                padding: '7px 9px',
+                fontSize: '0.74rem',
+                color: showPieceLabels ? 'var(--emerald-bright)' : undefined,
+                borderColor: showPieceLabels ? 'var(--emerald-bright)' : undefined,
+              }}
+            >
+              <Tags size={13} /> Labels
+            </button>
             <button
               onClick={() => setBoardZoomed((z) => !z)}
               className="eos-pill-btn"
@@ -1820,6 +1981,20 @@ export const PlayView: React.FC<PlayViewProps> = ({
             </div>
 
             <div style={{ display: 'flex', gap: '4px' }}>
+              <button
+                onClick={togglePieceLabels}
+                title="Show or hide piece rank codes (SU, CH, VR...)"
+                className="eos-pill-btn"
+                style={{
+                  padding: '0 8px',
+                  height: '30px',
+                  fontSize: '0.7rem',
+                  color: showPieceLabels ? 'var(--emerald-bright)' : undefined,
+                  borderColor: showPieceLabels ? 'var(--emerald-bright)' : undefined,
+                }}
+              >
+                <Tags size={12} /> Labels
+              </button>
               <button
                 onClick={() => onChangePieceStyle(pieceStyle === 'figurine' ? 'disc' : 'figurine')}
                 className="eos-pill-btn"
