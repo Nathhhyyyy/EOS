@@ -90,6 +90,11 @@ const PostGameReviewModal = lazy(() =>
     default: m.PostGameReviewModal,
   }))
 );
+const InstallAppModal = lazy(() =>
+  import('./components/InstallAppModal').then((m) => ({
+    default: m.InstallAppModal,
+  }))
+);
 
 type Page = 'home' | 'play' | 'tournaments' | 'learn' | 'stats';
 type Theme = 'dark' | 'light' | 'habi';
@@ -226,6 +231,21 @@ export function App() {
   } | null>(null);
   const [installPromptEvent, setInstallPromptEvent] =
     useState<BeforeInstallPromptEvent | null>(null);
+  const [installModalOpen, setInstallModalOpen] = useState(false);
+  const [installBannerDismissed, setInstallBannerDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('eos_install_banner_dismissed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [isStandalone, setIsStandalone] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return (
+      window.matchMedia('(display-mode: standalone)').matches ||
+      (navigator as { standalone?: boolean }).standalone === true
+    );
+  });
 
   const [quickLaunchConfig, setQuickLaunchConfig] = useState<{
     presetId: string;
@@ -372,7 +392,12 @@ export function App() {
       e.preventDefault();
       setInstallPromptEvent(e as BeforeInstallPromptEvent);
     };
+    const onAppInstalled = () => {
+      setInstallPromptEvent(null);
+      setIsStandalone(true);
+    };
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onAppInstalled);
 
     return () => {
       authSub?.unsubscribe();
@@ -381,6 +406,7 @@ export function App() {
       window.removeEventListener('focus', refreshLobbyFromCloud);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onAppInstalled);
       window.clearInterval(pollId);
     };
   }, [refreshLobbyFromCloud]);
@@ -703,6 +729,27 @@ export function App() {
     setAccount(null);
   }, []);
 
+  const handleDirectInstall = useCallback(async () => {
+    if (!installPromptEvent) {
+      setInstallModalOpen(true);
+      return;
+    }
+    await installPromptEvent.prompt();
+    const choice = await installPromptEvent.userChoice.catch(() => ({ outcome: 'dismissed' as const }));
+    setInstallPromptEvent(null);
+    if (choice.outcome === 'accepted') {
+      setIsStandalone(true);
+    }
+  }, [installPromptEvent]);
+
+  const handleOpenInstall = useCallback(() => {
+    if (installPromptEvent) {
+      void handleDirectInstall();
+    } else {
+      setInstallModalOpen(true);
+    }
+  }, [installPromptEvent, handleDirectInstall]);
+
   const handleRecordResult = useCallback(
     (
       record: Omit<MatchRecord, 'id' | 'dateIso'>,
@@ -939,12 +986,9 @@ export function App() {
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          {installPromptEvent && (
+          {!isStandalone && (
             <button
-              onClick={async () => {
-                await installPromptEvent.prompt();
-                setInstallPromptEvent(null);
-              }}
+              onClick={handleOpenInstall}
               className="eos-pill-btn"
               style={{
                 width: '100%',
@@ -955,7 +999,7 @@ export function App() {
                 borderColor: 'rgba(16,185,129,0.45)',
               }}
             >
-              <Download size={14} /> Install EOS App
+              <Download size={14} /> {installPromptEvent ? 'Install EOS App' : 'Get Phone App'}
             </button>
           )}
 
@@ -1093,6 +1137,23 @@ export function App() {
           </button>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            {!isStandalone && (
+              <button
+                onClick={handleOpenInstall}
+                aria-label="Install EOS App on Phone"
+                className="eos-pill-btn"
+                style={{
+                  padding: '6px 9px',
+                  fontSize: '0.72rem',
+                  color: 'var(--emerald-bright)',
+                  borderColor: 'rgba(16,185,129,0.45)',
+                  gap: '4px',
+                }}
+              >
+                <Download size={13} />
+                <span>App</span>
+              </button>
+            )}
             <button
               onClick={() => setSkinModalOpen(true)}
               aria-label="Board themes and sound"
@@ -1153,6 +1214,60 @@ export function App() {
         </header>
 
         <main style={{ flex: 1 }}>
+          {!isStandalone && installPromptEvent && !installBannerDismissed && page !== 'play' && (
+            <div
+              className="eos-glass"
+              style={{
+                maxWidth: '960px',
+                margin: '10px auto 0',
+                padding: '9px 14px',
+                borderRadius: '12px',
+                borderColor: 'rgba(16,185,129,0.42)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '10px',
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '9px', minWidth: 0 }}>
+                <img
+                  src="/eos-logo-maskable.png"
+                  alt=""
+                  width={30}
+                  height={30}
+                  style={{ borderRadius: '8px', flexShrink: 0 }}
+                />
+                <div style={{ fontSize: '0.8rem', fontWeight: 700 }}>
+                  Add EOS Chess to your Home Screen to play like a phone app
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <button
+                  onClick={handleDirectInstall}
+                  className="eos-cta-primary"
+                  style={{ padding: '6px 12px', borderRadius: '8px', fontSize: '0.78rem', fontWeight: 800 }}
+                >
+                  Install App
+                </button>
+                <button
+                  onClick={() => {
+                    setInstallBannerDismissed(true);
+                    try {
+                      localStorage.setItem('eos_install_banner_dismissed', '1');
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  aria-label="Dismiss install banner"
+                  className="eos-pill-btn"
+                  style={{ padding: '6px 8px' }}
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            </div>
+          )}
           <Suspense fallback={<PageLoader />}>
             {page === 'home' && (
               <HomeView
@@ -1319,6 +1434,8 @@ export function App() {
                 }}
                 onLogout={handleLogout}
                 onResetStats={handleResetStats}
+                isStandalone={isStandalone}
+                onOpenInstall={handleOpenInstall}
               />
             )}
           </Suspense>
@@ -1422,6 +1539,16 @@ export function App() {
             pieceStyle={pieceStyle}
             boardSkin={boardSkin}
             onClose={() => setReviewModal(null)}
+          />
+        )}
+
+        {installModalOpen && (
+          <InstallAppModal
+            open={installModalOpen}
+            canDirectPrompt={Boolean(installPromptEvent)}
+            isStandalone={isStandalone}
+            onDirectInstall={handleDirectInstall}
+            onClose={() => setInstallModalOpen(false)}
           />
         )}
       </Suspense>

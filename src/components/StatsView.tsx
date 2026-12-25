@@ -56,6 +56,8 @@ interface StatsViewProps {
   onOpenAuth: () => void;
   onLogout: () => void;
   onResetStats: () => void;
+  isStandalone?: boolean;
+  onOpenInstall?: () => void;
 }
 
 export const StatsView: React.FC<StatsViewProps> = ({
@@ -76,6 +78,8 @@ export const StatsView: React.FC<StatsViewProps> = ({
   onOpenAuth,
   onLogout,
   onResetStats,
+  isStandalone = false,
+  onOpenInstall,
 }) => {
   const [editing, setEditing] = useState(false);
   const [firstName, setFirstName] = useState(account?.firstName ?? '');
@@ -419,14 +423,29 @@ export const StatsView: React.FC<StatsViewProps> = ({
             </div>
           </section>
 
-          <section className="eos-glass" style={{ borderRadius: '16px', padding: '18px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+          <section className="eos-glass" style={{ borderRadius: '16px', padding: '18px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
               <Smartphone size={16} color="var(--accent)" />
-              <h2 style={{ margin: 0, fontSize: '0.98rem', fontWeight: 800 }}>Mobile App &amp; Capacitor Ready</h2>
+              <h2 style={{ margin: 0, fontSize: '0.98rem', fontWeight: 800 }}>Phone App Icon &amp; Offline Play</h2>
             </div>
             <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--text-muted)', lineHeight: 1.45 }}>
-              Configured with <code className="mono">capacitor.config.ts</code> and offline PWA caching.
+              Add EOS Philippine Chess to your phone&apos;s home screen so it launches full-screen like a native app with offline AI support.
             </p>
+            {onOpenInstall && (
+              <button
+                onClick={onOpenInstall}
+                className={isStandalone ? 'eos-pill-btn' : 'eos-cta-primary'}
+                style={{
+                  borderRadius: '10px',
+                  padding: '9px 14px',
+                  fontSize: '0.82rem',
+                  fontWeight: 800,
+                  alignSelf: 'flex-start',
+                }}
+              >
+                {isStandalone ? 'Running as Installed App' : 'Install on Phone Home Screen'}
+              </button>
+            )}
           </section>
         </div>
       </div>

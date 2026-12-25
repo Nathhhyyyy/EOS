@@ -1,12 +1,16 @@
 {
+  "id": "/",
   "name": "EOS Philippine Chess",
   "short_name": "EOS Chess",
   "description": "Play EOS Philippine Chess live online against real players or practice with AI.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
   "background_color": "#09111e",
   "theme_color": "#09111e",
   "orientation": "any",
+  "categories": ["games", "board", "entertainment"],
   "icons": [
     {
       "src": "/eos-logo-192.png",
@@ -18,7 +22,13 @@
       "src": "/eos-logo.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/eos-logo-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

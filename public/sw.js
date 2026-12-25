@@ -1,10 +1,11 @@
-const CACHE_NAME = 'eos-chess-offline-v2';
+const CACHE_NAME = 'eos-chess-offline-v3';
 const PRECACHE_URLS = [
   '/',
   '/index.html',
   '/manifest.webmanifest',
   '/eos-logo.png',
   '/eos-logo-192.png',
+  '/eos-logo-maskable.png',
   '/eos-icon.svg',
 ];
 
