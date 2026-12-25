@@ -63,6 +63,22 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
     }
   };
 
+  const handleRefreshPwa = async () => {
+    try {
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.update().catch(() => {})));
+      }
+    } catch {
+      // ignore
+    }
+    window.location.reload();
+  };
+
   return (
     <div
       role="dialog"
@@ -216,13 +232,25 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
                   borderRadius: '12px',
                   padding: '11px 13px',
                   background: 'rgba(59, 130, 246, 0.1)',
-                  border: '1px solid rgba(59, 130, 246, 0.3)',
+                  border: '1px solid rgba(59, 130, 246, 0.35)',
                   fontSize: '0.79rem',
                   color: 'var(--text-muted)',
                   lineHeight: 1.45,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '8px',
                 }}
               >
-                <strong>Note:</strong> Chrome blocks websites from adding phone icons without an OS confirmation dialog. If Chrome hasn&apos;t unlocked the 1-tap prompt yet, reload once (so the offline worker activates) or use Chrome&apos;s menu below.
+                <div>
+                  If your browser cached the previous page, tap below to refresh so Chrome enables <strong>Install app</strong>:
+                </div>
+                <button
+                  onClick={handleRefreshPwa}
+                  className="eos-pill-btn"
+                  style={{ alignSelf: 'flex-start', padding: '6px 12px', fontSize: '0.76rem', color: 'var(--accent-bright)' }}
+                >
+                  <Download size={13} /> Refresh &amp; Check Install
+                </button>
               </div>
             )}
 
@@ -256,10 +284,10 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
                 <li>
                   {canDirectPrompt
                     ? 'Tap "Install EOS App Now" above.'
-                    : <>Open Chrome&apos;s 3-dot menu <MoreVertical size={12} style={{ verticalAlign: 'middle' }} /> at the top-right (make sure you are not in Incognito or Messenger&apos;s browser).</>}
+                    : <>Tap Chrome&apos;s 3-dot menu <MoreVertical size={12} style={{ verticalAlign: 'middle' }} /> at the top-right.</>}
                 </li>
                 <li>
-                  Scroll down to <strong>Add to Home screen</strong> or <strong>Install app</strong>.
+                  <strong>Scroll down</strong> inside that menu past <em>Translate</em> &amp; <em>Show Reading mode</em>, then tap <strong>Add to home screen</strong> (or <strong>Install app</strong>).
                 </li>
                 <li>Tap <strong>Install</strong> to place the EOS icon on your phone.</li>
               </ol>
