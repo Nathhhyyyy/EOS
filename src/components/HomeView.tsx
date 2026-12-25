@@ -313,7 +313,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 fontSize: '1.02rem',
               }}
             >
-              <Globe size={18} /> Play Online (1v1 &amp; Brackets)
+              <Globe size={18} /> Play Online
             </button>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '9px' }}>
@@ -479,7 +479,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               className="eos-pill-btn"
               style={{ padding: '10px', fontSize: '0.82rem', color: 'var(--emerald-bright)' }}
             >
-              <Plus size={14} /> Host 1v1 (5|3)
+              <Plus size={14} /> Host 1v1
             </button>
             <button
               onClick={() => onOpenOnlineLobby('tournaments')}

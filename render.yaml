@@ -4,6 +4,13 @@ services:
     runtime: static
     buildCommand: npm install && npm run build
     staticPublishPath: dist
+    headers:
+      - path: /manifest.json
+        name: Content-Type
+        value: application/manifest+json; charset=utf-8
+      - path: /sw.js
+        name: Cache-Control
+        value: no-cache
     routes:
       - type: rewrite
         source: /*

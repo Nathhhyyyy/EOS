@@ -1,8 +1,8 @@
-const CACHE_NAME = 'eos-chess-offline-v3';
+const CACHE_NAME = 'eos-chess-offline-v4';
 const PRECACHE_URLS = [
   '/',
   '/index.html',
-  '/manifest.webmanifest',
+  '/manifest.json',
   '/eos-logo.png',
   '/eos-logo-192.png',
   '/eos-logo-maskable.png',
@@ -34,12 +34,10 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
-  // Never intercept Supabase auth/db/realtime API requests or cross-origin font CDNs
   if (url.origin !== self.location.origin) {
     return;
   }
 
-  // Network-first for navigation (HTML) so deployments always refresh; fallback offline
   if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req)
@@ -53,7 +51,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Stale-while-revalidate for static bundle chunks and board assets
   event.respondWith(
     caches.match(req).then((cached) => {
       const netFetch = fetch(req)
@@ -64,7 +61,7 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() => cached);
+        .catch(() => cached || Response.error());
       return cached || netFetch;
     })
   );
