@@ -12,8 +12,8 @@ import {
   Palette,
   RotateCcw,
   RotateCw,
+  Search,
   Sparkles,
-  Tags,
   Trophy,
   Undo2,
   Users,
@@ -21,8 +21,6 @@ import {
   VolumeX,
   Wifi,
   WifiOff,
-  ZoomIn,
-  ZoomOut,
 } from 'lucide-react';
 import { chooseBotPlanAsync, chooseHintPlanAsync } from '../engine/aiClient';
 import { BoardSkinId, getBoardSkin } from '../engine/boardThemes';
@@ -208,6 +206,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
     }
   });
   const [highlightType, setHighlightType] = useState<PieceType | null>(null);
+  const [spotlightOpen, setSpotlightOpen] = useState<boolean>(false);
   const [inspectedPiece, setInspectedPiece] = useState<Piece | null>(null);
 
   const [activeTab, setActiveTab] = useState<'moves' | 'chat' | 'match' | 'rules'>('moves');
@@ -2054,109 +2053,130 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
           <div className="eos-portrait-hud">{renderHudBar(bottomSide)}</div>
 
-          {/* Piece Spotlight & Magnified Inspector Bar */}
-          <div
-            className="eos-glass eos-spotlight-bar"
-            style={{
-              borderRadius: '12px',
-              padding: '7px 10px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '7px',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
-                <span className="mono" style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', marginRight: '2px' }}>
-                  SPOTLIGHT:
-                </span>
-                {PIECE_ORDER.map((code) => {
-                  const active = highlightType === code;
-                  return (
+          {/* Collapsible Piece Finder & Magnifier Drawer */}
+          {spotlightOpen && (
+            <div
+              className="eos-glass eos-spotlight-bar"
+              style={{
+                borderRadius: '12px',
+                padding: '8px 10px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '7px',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+                  <span className="mono" style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', marginRight: '2px' }}>
+                    FIND:
+                  </span>
+                  {PIECE_ORDER.map((code) => {
+                    const active = highlightType === code;
+                    return (
+                      <button
+                        key={code}
+                        onClick={() => setHighlightType((cur) => (cur === code ? null : code))}
+                        title={`Highlight all ${PIECE_DEFS[code].name}s`}
+                        className="mono"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          padding: '4px 7px',
+                          borderRadius: '8px',
+                          border: active ? '1.5px solid var(--emerald-bright)' : '1px solid var(--border)',
+                          background: active ? 'var(--emerald-soft)' : 'var(--bg-elev)',
+                          color: active ? 'var(--emerald-bright)' : 'var(--text)',
+                          fontSize: '0.7rem',
+                          fontWeight: 800,
+                        }}
+                      >
+                        <MiniPieceToken
+                          type={code}
+                          side={gameState.turn}
+                          pieceStyle={pieceStyle}
+                          boardSkin={boardSkin}
+                          size={15}
+                        />
+                        {code}
+                      </button>
+                    );
+                  })}
+                  {highlightType && (
                     <button
-                      key={code}
-                      onClick={() => setHighlightType((cur) => (cur === code ? null : code))}
-                      title={`Highlight all ${PIECE_DEFS[code].name}s`}
-                      className="mono"
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '4px',
-                        padding: '4px 7px',
-                        borderRadius: '8px',
-                        border: active ? '1.5px solid var(--emerald-bright)' : '1px solid var(--border)',
-                        background: active ? 'var(--emerald-soft)' : 'var(--bg-elev)',
-                        color: active ? 'var(--emerald-bright)' : 'var(--text)',
-                        fontSize: '0.7rem',
-                        fontWeight: 800,
-                      }}
+                      onClick={() => setHighlightType(null)}
+                      className="eos-pill-btn mono"
+                      style={{ padding: '4px 7px', fontSize: '0.68rem' }}
                     >
-                      <MiniPieceToken
-                        type={code}
-                        side={gameState.turn}
-                        pieceStyle={pieceStyle}
-                        boardSkin={boardSkin}
-                        size={15}
-                      />
-                      {code}
+                      Clear
                     </button>
-                  );
-                })}
-                {highlightType && (
-                  <button
-                    onClick={() => setHighlightType(null)}
-                    className="eos-pill-btn mono"
-                    style={{ padding: '4px 7px', fontSize: '0.68rem' }}
-                  >
-                    All
-                  </button>
-                )}
-              </div>
+                  )}
+                </div>
 
-              {previewMeta && (
-                <div
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '9px',
-                    padding: '3px 9px',
-                    borderRadius: '10px',
-                    background: 'var(--bg-elev)',
-                    border: '1px solid var(--border-strong)',
-                  }}
-                >
-                  <PieceIcon
-                    type={previewMeta.type}
-                    side={previewMeta.side}
-                    pieceStyle={pieceStyle}
-                    boardSkin={boardSkin}
-                    size={38}
-                  />
-                  <div style={{ lineHeight: 1.25 }}>
-                    <div style={{ fontSize: '0.8rem', fontWeight: 800 }}>
-                      {previewMeta.def.code} · {previewMeta.def.name}
-                      {previewMeta.coord ? ` (${previewMeta.coord})` : ''}
-                    </div>
-                    <div className="mono" style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
-                      {previewMeta.def.points} pts · Step {previewMeta.def.stepLabel} · Range {previewMeta.def.captureRange}
+                {previewMeta && (
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '9px',
+                      padding: '3px 9px',
+                      borderRadius: '10px',
+                      background: 'var(--bg-elev)',
+                      border: '1px solid var(--border-strong)',
+                    }}
+                  >
+                    <PieceIcon
+                      type={previewMeta.type}
+                      side={previewMeta.side}
+                      pieceStyle={pieceStyle}
+                      boardSkin={boardSkin}
+                      size={36}
+                    />
+                    <div style={{ lineHeight: 1.25 }}>
+                      <div style={{ fontSize: '0.79rem', fontWeight: 800 }}>
+                        {previewMeta.def.code} · {previewMeta.def.name}
+                        {previewMeta.coord ? ` (${previewMeta.coord})` : ''}
+                      </div>
+                      <div className="mono" style={{ fontSize: '0.67rem', color: 'var(--text-muted)' }}>
+                        {previewMeta.def.points} pts · Step {previewMeta.def.stepLabel} · Rng {previewMeta.def.captureRange}
+                      </div>
                     </div>
                   </div>
-                </div>
-              )}
+                )}
+              </div>
             </div>
-          </div>
+          )}
 
           {agreementBanner}
 
-          {/* Instant Phone Action Strip right under the board */}
+          {/* Clean 5-Button Phone Action Bar directly under the board */}
           <div className="eos-mobile-only-bar">
+            <button
+              onClick={handleEndTurnClick}
+              disabled={!boardInteractive || !canEndTurn(gameState)}
+              style={{
+                flex: 1.35,
+                padding: '9px 10px',
+                borderRadius: '11px',
+                border: 'none',
+                background:
+                  boardInteractive && canEndTurn(gameState) ? 'var(--accent)' : 'var(--bg-elev)',
+                color:
+                  boardInteractive && canEndTurn(gameState) ? '#fff' : 'var(--text-muted)',
+                fontWeight: 800,
+                fontSize: '0.8rem',
+                opacity: boardInteractive && canEndTurn(gameState) ? 1 : 0.52,
+              }}
+            >
+              End Turn
+            </button>
             <button
               onClick={handleToggleLandscape}
               className="eos-pill-btn"
               title="Landscape Fullscreen View (Larger Board & Pieces)"
               style={{
-                padding: '7px 9px',
-                fontSize: '0.73rem',
+                padding: '8px 10px',
+                fontSize: '0.74rem',
                 color: landscapeMode ? 'var(--emerald-bright)' : 'var(--accent-bright)',
                 borderColor: landscapeMode ? 'var(--emerald-bright)' : 'rgba(59,130,246,0.45)',
                 gap: '4px',
@@ -2166,116 +2186,42 @@ export const PlayView: React.FC<PlayViewProps> = ({
               <span>Wide</span>
             </button>
             <button
-              onClick={onToggleFocusMode}
+              onClick={() => setSpotlightOpen((v) => !v)}
               className="eos-pill-btn"
-              title="Toggle Phone Focus Mode"
+              title="Piece Finder & Magnifier"
               style={{
-                padding: '7px 9px',
+                padding: '8px 10px',
                 fontSize: '0.74rem',
-                color: focusMode ? 'var(--emerald-bright)' : undefined,
-                borderColor: focusMode ? 'var(--emerald-bright)' : undefined,
+                color: spotlightOpen || highlightType ? 'var(--emerald-bright)' : undefined,
+                borderColor: spotlightOpen || highlightType ? 'var(--emerald-bright)' : undefined,
               }}
             >
-              {focusMode ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-            </button>
-            <button
-              onClick={onOpenBoardSkins}
-              className="eos-pill-btn"
-              title="Board & Piece Colors"
-              style={{ padding: '7px 9px', fontSize: '0.74rem' }}
-            >
-              <Palette size={13} />
-            </button>
-            <button
-              onClick={togglePieceLabels}
-              className="eos-pill-btn"
-              style={{
-                padding: '7px 9px',
-                fontSize: '0.74rem',
-                color: showPieceLabels ? 'var(--emerald-bright)' : undefined,
-                borderColor: showPieceLabels ? 'var(--emerald-bright)' : undefined,
-              }}
-            >
-              <Tags size={13} />
-            </button>
-            <button
-              onClick={() => setBoardZoomed((z) => !z)}
-              className="eos-pill-btn"
-              style={{
-                padding: '7px 9px',
-                fontSize: '0.74rem',
-                color: boardZoomed ? 'var(--emerald-bright)' : undefined,
-              }}
-            >
-              {boardZoomed ? <ZoomOut size={13} /> : <ZoomIn size={13} />}
-            </button>
-            <button
-              onClick={handleEndTurnClick}
-              disabled={!boardInteractive || !canEndTurn(gameState)}
-              style={{
-                flex: 1,
-                padding: '7px 9px',
-                borderRadius: '10px',
-                border: 'none',
-                background:
-                  boardInteractive && canEndTurn(gameState) ? 'var(--accent)' : 'var(--bg-elev)',
-                color:
-                  boardInteractive && canEndTurn(gameState) ? '#fff' : 'var(--text-muted)',
-                fontWeight: 700,
-                fontSize: '0.74rem',
-                opacity: boardInteractive && canEndTurn(gameState) ? 1 : 0.5,
-              }}
-            >
-              End
+              <Search size={13} />
+              <span>Find</span>
             </button>
             <button
               onClick={handleUndo}
               disabled={isSpectator || isBotAnimating || gameState.history.length === 0 || Boolean(gameState.result) || Boolean(pendingUndoRequest)}
               className="eos-pill-btn"
+              title="Request Undo"
               style={{
-                padding: '7px 8px',
-                fontSize: '0.73rem',
+                padding: '8px 10px',
+                fontSize: '0.74rem',
                 opacity:
                   isSpectator || isBotAnimating || gameState.history.length === 0 || Boolean(gameState.result) || Boolean(pendingUndoRequest)
                     ? 0.45
                     : 1,
               }}
             >
-              <Undo2 size={13} />
-            </button>
-            <button
-              onClick={handleDeclareDraw}
-              disabled={isSpectator || !gameStarted || Boolean(gameState.result)}
-              className="eos-pill-btn"
-              style={{
-                padding: '7px 8px',
-                fontSize: '0.73rem',
-                color: pendingDrawOffer ? 'var(--gold)' : undefined,
-                opacity: isSpectator || !gameStarted || Boolean(gameState.result) ? 0.45 : 1,
-              }}
-            >
-              <Handshake size={13} />
-            </button>
-            <button
-              onClick={handleResign}
-              disabled={isSpectator || !gameStarted || Boolean(gameState.result)}
-              className="eos-pill-btn"
-              style={{
-                padding: '7px 8px',
-                fontSize: '0.73rem',
-                color: confirmResign ? '#fca5a5' : undefined,
-                opacity: isSpectator || !gameStarted || Boolean(gameState.result) ? 0.45 : 1,
-              }}
-            >
-              <Flag size={13} />
+              <Undo2 size={14} />
             </button>
             <button
               onClick={() => setFlipped((f) => !f)}
               title="Flip board"
               className="eos-pill-btn"
-              style={{ padding: '7px 8px', fontSize: '0.73rem' }}
+              style={{ padding: '8px 10px', fontSize: '0.74rem' }}
             >
-              <ArrowLeftRight size={13} />
+              <ArrowLeftRight size={14} />
             </button>
           </div>
         </div>
@@ -2364,6 +2310,20 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
             <div style={{ display: 'flex', gap: '4px' }}>
               <button
+                onClick={() => setSpotlightOpen((v) => !v)}
+                title="Piece Finder & Magnifier"
+                className="eos-pill-btn"
+                style={{
+                  width: '30px',
+                  height: '30px',
+                  padding: 0,
+                  color: spotlightOpen || highlightType ? 'var(--emerald-bright)' : undefined,
+                  borderColor: spotlightOpen || highlightType ? 'var(--emerald-bright)' : undefined,
+                }}
+              >
+                <Search size={13} />
+              </button>
+              <button
                 onClick={handleToggleLandscape}
                 title={landscapeMode ? 'Exit Landscape View' : 'Mobile Landscape View (Bigger Board)'}
                 className="eos-pill-btn"
@@ -2379,33 +2339,26 @@ export const PlayView: React.FC<PlayViewProps> = ({
                 <span className="eos-landscape-only-pill">{landscapeMode ? 'Portrait' : 'Wide'}</span>
               </button>
               <button
+                onClick={onToggleFocusMode}
+                title="Toggle Focus Mode (Hide Nav)"
+                className="eos-pill-btn"
+                style={{
+                  width: '30px',
+                  height: '30px',
+                  padding: 0,
+                  color: focusMode ? 'var(--emerald-bright)' : undefined,
+                  borderColor: focusMode ? 'var(--emerald-bright)' : undefined,
+                }}
+              >
+                {focusMode ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+              </button>
+              <button
                 onClick={onOpenBoardSkins}
-                title="Board Skins & Piece Colors"
+                title="Board Skins & Sound"
                 className="eos-pill-btn"
                 style={{ width: '30px', height: '30px', padding: 0, color: 'var(--emerald-bright)' }}
               >
                 <Palette size={13} />
-              </button>
-              <button
-                onClick={togglePieceLabels}
-                title="Show or hide piece rank codes"
-                className="eos-pill-btn"
-                style={{
-                  padding: '0 7px',
-                  height: '30px',
-                  fontSize: '0.68rem',
-                  color: showPieceLabels ? 'var(--emerald-bright)' : undefined,
-                  borderColor: showPieceLabels ? 'var(--emerald-bright)' : undefined,
-                }}
-              >
-                <Tags size={12} />
-              </button>
-              <button
-                onClick={() => onChangePieceStyle(pieceStyle === 'figurine' ? 'disc' : 'figurine')}
-                className="eos-pill-btn"
-                style={{ padding: '0 8px', height: '30px', fontSize: '0.7rem' }}
-              >
-                {pieceStyle === 'figurine' ? 'Sculpted' : 'Disc'}
               </button>
               <button
                 onClick={() => setFlipped((f) => !f)}
@@ -2436,14 +2389,14 @@ export const PlayView: React.FC<PlayViewProps> = ({
             </div>
           </div>
 
-          {/* Status Bar */}
+          {/* Status Bar with compact live piece pill */}
           <div
             aria-live="polite"
             style={{
               background: 'var(--bg-elev)',
               borderRadius: '10px',
-              padding: '10px 12px',
-              fontSize: '0.84rem',
+              padding: '9px 12px',
+              fontSize: '0.83rem',
               fontWeight: 600,
               lineHeight: 1.4,
               display: 'flex',
@@ -2452,7 +2405,14 @@ export const PlayView: React.FC<PlayViewProps> = ({
               gap: '8px',
             }}
           >
-            <span>{statusLine}</span>
+            <div style={{ minWidth: 0 }}>
+              <div>{statusLine}</div>
+              {previewMeta && !spotlightOpen && (
+                <div className="mono" style={{ fontSize: '0.69rem', color: 'var(--emerald-bright)', marginTop: '2px' }}>
+                  {previewMeta.def.code} · {previewMeta.def.name} ({previewMeta.def.stepLabel} step, {previewMeta.def.captureRange} rng)
+                </div>
+              )}
+            </div>
             {isReviewingHistory && (
               <button
                 onClick={() => setHistoryViewIndex(null)}
@@ -2621,6 +2581,11 @@ export const PlayView: React.FC<PlayViewProps> = ({
             onChangeNoClockPref={setNoClockPref}
             onStartNewGame={() => startNewGame(mode, sideChoice, noClockPref)}
             pieceStyle={pieceStyle}
+            onChangePieceStyle={onChangePieceStyle}
+            showPieceLabels={showPieceLabels}
+            onTogglePieceLabels={togglePieceLabels}
+            boardZoomed={boardZoomed}
+            onToggleZoom={() => setBoardZoomed((z) => !z)}
             boardSkin={boardSkin}
             onOpenBoardSkins={onOpenBoardSkins}
           />

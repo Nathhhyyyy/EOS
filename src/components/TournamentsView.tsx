@@ -250,128 +250,130 @@ export const TournamentsView: React.FC<TournamentsViewProps> = ({
 
   return (
     <div style={{ maxWidth: '1120px', margin: '0 auto', padding: '20px 16px 40px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-      {/* Clean Top Bar */}
+      {/* Streamlined Segmented Header */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
-        <div>
-          <h1 style={{ margin: 0, fontSize: '1.4rem', fontWeight: 900 }}>Online Arena</h1>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '3px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <h1 style={{ margin: 0, fontSize: '1.38rem', fontWeight: 900 }}>Online Arena</h1>
+          <span
+            className="mono"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '5px',
+              padding: '3px 9px',
+              borderRadius: '999px',
+              background: 'var(--bg-elev)',
+              border: '1px solid var(--border)',
+              fontSize: '0.7rem',
+              color: 'var(--text-muted)',
+            }}
+          >
             {isOnlineConfigured ? (
               <>
-                <Globe size={13} color="var(--emerald-bright)" /> Global Cloud Sync · Live 1v1, Tournaments &amp; Rankings
+                <Globe size={11} color="var(--emerald-bright)" /> Global Cloud
               </>
             ) : (
               <>
-                <HardDrive size={13} color="var(--gold)" /> Local Multi-Tab Sync
+                <HardDrive size={11} color="var(--gold)" /> Local Sync
               </>
             )}
-          </div>
+          </span>
         </div>
 
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          <button
-            onClick={() => {
-              if (isGuest && isOnlineConfigured) onOpenAuth();
-              else {
-                setLobbyTab('rooms');
-                setShowHostRoom((v) => !v);
-                setShowCreate(false);
-              }
-            }}
-            className="eos-cta-primary"
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+          <div
             style={{
               display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              borderRadius: '10px',
-              padding: '10px 16px',
-              fontWeight: 800,
-              fontSize: '0.86rem',
+              gap: '3px',
+              padding: '4px',
+              borderRadius: '11px',
+              background: 'var(--bg-elev)',
+              border: '1px solid var(--border)',
             }}
           >
-            <Swords size={15} /> Host 1v1
-          </button>
+            {(
+              [
+                {
+                  id: 'rooms',
+                  label: `1v1 (${openWaitingRooms.length + myActiveRooms.length + spectatableRooms.length})`,
+                  icon: <Swords size={13} />,
+                },
+                {
+                  id: 'tournaments',
+                  label: `Tourneys (${tournaments.length})`,
+                  icon: <Trophy size={13} />,
+                },
+                {
+                  id: 'leaderboard',
+                  label: 'Rankings',
+                  icon: <Crown size={13} />,
+                },
+              ] as const
+            ).map((tab) => {
+              const active = lobbyTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setLobbyTab(tab.id)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '6px 11px',
+                    borderRadius: '8px',
+                    border: 'none',
+                    background: active ? 'var(--bg-card-hover)' : 'transparent',
+                    color: active ? 'var(--text)' : 'var(--text-muted)',
+                    fontWeight: active ? 800 : 600,
+                    fontSize: '0.8rem',
+                  }}
+                >
+                  <span style={{ color: active ? 'var(--emerald-bright)' : undefined, display: 'grid', placeItems: 'center' }}>
+                    {tab.icon}
+                  </span>
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
 
-          <button
-            onClick={() => {
-              if (isGuest) onOpenAuth();
-              else {
-                setLobbyTab('tournaments');
-                setShowCreate((v) => !v);
-                setShowHostRoom(false);
-              }
-            }}
-            className="eos-pill-btn"
-            style={{
-              padding: '10px 15px',
-              fontWeight: 700,
-              fontSize: '0.85rem',
-            }}
-          >
-            <Plus size={15} /> New Tournament
-          </button>
+          {lobbyTab !== 'leaderboard' && (
+            <button
+              onClick={() => {
+                if (lobbyTab === 'tournaments') {
+                  if (isGuest) onOpenAuth();
+                  else {
+                    setShowCreate((v) => !v);
+                    setShowHostRoom(false);
+                  }
+                } else {
+                  if (isGuest && isOnlineConfigured) onOpenAuth();
+                  else {
+                    setShowHostRoom((v) => !v);
+                    setShowCreate(false);
+                  }
+                }
+              }}
+              className="eos-cta-primary"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                borderRadius: '10px',
+                padding: '9px 15px',
+                fontWeight: 800,
+                fontSize: '0.83rem',
+              }}
+            >
+              <Plus size={15} />
+              {lobbyTab === 'tournaments' ? 'New Tournament' : 'Host 1v1'}
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Mode Tabs */}
-      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-          <button
-            onClick={() => setLobbyTab('rooms')}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '7px',
-              padding: '8px 14px',
-              borderRadius: '10px',
-              border: lobbyTab === 'rooms' ? '1.5px solid var(--emerald-bright)' : '1px solid var(--border)',
-              background: lobbyTab === 'rooms' ? 'var(--gold-soft)' : 'var(--bg-card)',
-              color: 'var(--text)',
-              fontWeight: 700,
-              fontSize: '0.84rem',
-            }}
-          >
-            <Swords size={14} color={lobbyTab === 'rooms' ? 'var(--emerald-bright)' : undefined} />
-            1v1 Tables ({openWaitingRooms.length + myActiveRooms.length + spectatableRooms.length})
-          </button>
-          <button
-            onClick={() => setLobbyTab('tournaments')}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '7px',
-              padding: '8px 14px',
-              borderRadius: '10px',
-              border: lobbyTab === 'tournaments' ? '1.5px solid var(--emerald-bright)' : '1px solid var(--border)',
-              background: lobbyTab === 'tournaments' ? 'var(--gold-soft)' : 'var(--bg-card)',
-              color: 'var(--text)',
-              fontWeight: 700,
-              fontSize: '0.84rem',
-            }}
-          >
-            <Trophy size={14} color={lobbyTab === 'tournaments' ? 'var(--emerald-bright)' : undefined} />
-            Tournaments ({tournaments.length})
-          </button>
-          <button
-            onClick={() => setLobbyTab('leaderboard')}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '7px',
-              padding: '8px 14px',
-              borderRadius: '10px',
-              border: lobbyTab === 'leaderboard' ? '1.5px solid var(--emerald-bright)' : '1px solid var(--border)',
-              background: lobbyTab === 'leaderboard' ? 'var(--gold-soft)' : 'var(--bg-card)',
-              color: 'var(--text)',
-              fontWeight: 700,
-              fontSize: '0.84rem',
-            }}
-          >
-            <Crown size={14} color={lobbyTab === 'leaderboard' ? 'var(--gold)' : undefined} />
-            Leaderboard
-          </button>
-        </div>
-
-        {isOnlineConfigured && unsyncedLocalCount > 0 && (
+      {isOnlineConfigured && unsyncedLocalCount > 0 && (
+        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
           <button
             onClick={onSyncLocalToCloud}
             className="eos-pill-btn"
@@ -379,8 +381,8 @@ export const TournamentsView: React.FC<TournamentsViewProps> = ({
           >
             <CloudUpload size={14} /> Sync {unsyncedLocalCount} Local {unsyncedLocalCount === 1 ? 'Tournament' : 'Tournaments'}
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
       {syncMessage && (
         <div

@@ -972,6 +972,10 @@ export function App() {
           <nav style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
             {navItems.map((item) => {
               const active = page === item.id;
+              const liveLobbyCount =
+                item.id === 'tournaments'
+                  ? onlineRooms.filter((r) => r.status !== 'finished').length
+                  : 0;
               return (
                 <button
                   key={item.id}
@@ -979,6 +983,7 @@ export function App() {
                   style={{
                     display: 'flex',
                     alignItems: 'center',
+                    justifyContent: 'space-between',
                     gap: '10px',
                     padding: '9px 11px',
                     borderRadius: '10px',
@@ -991,16 +996,33 @@ export function App() {
                     borderLeft: active ? '3px solid var(--accent)' : '3px solid transparent',
                   }}
                 >
-                  <span
-                    style={{
-                      color: active ? 'var(--accent)' : 'var(--text-muted)',
-                      display: 'grid',
-                      placeItems: 'center',
-                    }}
-                  >
-                    {item.icon}
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '10px' }}>
+                    <span
+                      style={{
+                        color: active ? 'var(--accent)' : 'var(--text-muted)',
+                        display: 'grid',
+                        placeItems: 'center',
+                      }}
+                    >
+                      {item.icon}
+                    </span>
+                    {item.label}
                   </span>
-                  {item.label}
+                  {liveLobbyCount > 0 && (
+                    <span
+                      className="mono"
+                      style={{
+                        fontSize: '0.67rem',
+                        fontWeight: 800,
+                        padding: '1px 6px',
+                        borderRadius: '999px',
+                        background: 'var(--emerald-soft)',
+                        color: 'var(--emerald-bright)',
+                      }}
+                    >
+                      {liveLobbyCount}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -1025,39 +1047,41 @@ export function App() {
             </button>
           )}
 
-          <button
-            onClick={() => setSkinModalOpen(true)}
-            className="eos-pill-btn"
-            style={{
-              width: '100%',
-              justifyContent: 'flex-start',
-              padding: '8px 11px',
-              fontSize: '0.8rem',
-            }}
-          >
-            <Palette size={14} color="var(--accent-bright)" />
-            <span>Board & Sound</span>
-          </button>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+            <button
+              onClick={() => setSkinModalOpen(true)}
+              className="eos-pill-btn"
+              title="Board Skins & Sound"
+              style={{
+                justifyContent: 'center',
+                padding: '8px 6px',
+                fontSize: '0.75rem',
+              }}
+            >
+              <Palette size={13} color="var(--accent-bright)" />
+              <span>Board</span>
+            </button>
 
-          <button
-            onClick={() => setThemeModalOpen(true)}
-            className="eos-pill-btn"
-            style={{
-              width: '100%',
-              justifyContent: 'flex-start',
-              padding: '8px 11px',
-              fontSize: '0.8rem',
-            }}
-          >
-            {theme === 'light' ? (
-              <Sun size={14} color="var(--gold)" />
-            ) : theme === 'habi' ? (
-              <Palette size={14} color="var(--gold)" />
-            ) : (
-              <Moon size={14} color="var(--gold)" />
-            )}
-            <span style={{ textTransform: 'capitalize' }}>UI: {theme}</span>
-          </button>
+            <button
+              onClick={() => setThemeModalOpen(true)}
+              className="eos-pill-btn"
+              title="UI Appearance Theme"
+              style={{
+                justifyContent: 'center',
+                padding: '8px 6px',
+                fontSize: '0.75rem',
+              }}
+            >
+              {theme === 'light' ? (
+                <Sun size={13} color="var(--gold)" />
+              ) : theme === 'habi' ? (
+                <Palette size={13} color="var(--gold)" />
+              ) : (
+                <Moon size={13} color="var(--gold)" />
+              )}
+              <span style={{ textTransform: 'capitalize' }}>{theme}</span>
+            </button>
+          </div>
 
           {isGuest ? (
             <button

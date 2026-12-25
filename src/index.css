@@ -396,6 +396,13 @@ a {
   align-items: stretch;
 }
 
+.eos-home-tri {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+
 .eos-play-shell {
   max-width: 1220px;
   margin: 0 auto;
@@ -487,7 +494,8 @@ a {
     grid-template-columns: minmax(0, 1.38fr) minmax(290px, 345px);
     gap: 12px;
   }
-  .eos-home-grid {
+  .eos-home-grid,
+  .eos-home-tri {
     grid-template-columns: 1fr;
   }
 }
@@ -555,6 +563,7 @@ a {
     grid-column: span 12;
   }
   .eos-home-grid,
+  .eos-home-tri,
   .eos-arena-grid,
   .eos-learn-grid {
     grid-template-columns: 1fr;

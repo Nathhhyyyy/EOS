@@ -74,6 +74,11 @@ interface PlayViewDockProps {
   onChangeNoClockPref: (v: boolean) => void;
   onStartNewGame: () => void;
   pieceStyle: PieceStyle;
+  onChangePieceStyle: (s: PieceStyle) => void;
+  showPieceLabels: boolean;
+  onTogglePieceLabels: () => void;
+  boardZoomed: boolean;
+  onToggleZoom: () => void;
   boardSkin: BoardSkinId;
   onOpenBoardSkins: () => void;
 }
@@ -108,6 +113,11 @@ export const PlayViewDock: React.FC<PlayViewDockProps> = ({
   onChangeNoClockPref,
   onStartNewGame,
   pieceStyle,
+  onChangePieceStyle,
+  showPieceLabels,
+  onTogglePieceLabels,
+  boardZoomed,
+  onToggleZoom,
   onOpenBoardSkins,
 }) => {
   const moveRows = groupMovesByTurn(moves);
@@ -226,13 +236,46 @@ export const PlayViewDock: React.FC<PlayViewDockProps> = ({
 
       {activeTab === 'match' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          <button
-            onClick={onOpenBoardSkins}
-            className="eos-pill-btn"
-            style={{ width: '100%', padding: '8px 10px', fontSize: '0.78rem', color: 'var(--emerald-bright)' }}
-          >
-            Board Skins &amp; Piece Colors
-          </button>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+            <button
+              onClick={onOpenBoardSkins}
+              className="eos-pill-btn"
+              style={{ padding: '8px 10px', fontSize: '0.76rem', color: 'var(--emerald-bright)' }}
+            >
+              Board &amp; Sound
+            </button>
+            <button
+              onClick={() => onChangePieceStyle(pieceStyle === 'figurine' ? 'disc' : 'figurine')}
+              className="eos-pill-btn"
+              style={{ padding: '8px 10px', fontSize: '0.76rem' }}
+            >
+              Style: {pieceStyle === 'figurine' ? 'Sculpted' : 'Disc'}
+            </button>
+            <button
+              onClick={onTogglePieceLabels}
+              className="eos-pill-btn"
+              style={{
+                padding: '7px 10px',
+                fontSize: '0.75rem',
+                color: showPieceLabels ? 'var(--emerald-bright)' : undefined,
+                borderColor: showPieceLabels ? 'var(--emerald-bright)' : undefined,
+              }}
+            >
+              Rank Codes: {showPieceLabels ? 'On' : 'Off'}
+            </button>
+            <button
+              onClick={onToggleZoom}
+              className="eos-pill-btn"
+              style={{
+                padding: '7px 10px',
+                fontSize: '0.75rem',
+                color: boardZoomed ? 'var(--emerald-bright)' : undefined,
+                borderColor: boardZoomed ? 'var(--emerald-bright)' : undefined,
+              }}
+            >
+              Board Zoom: {boardZoomed ? '1.4×' : 'Fit'}
+            </button>
+          </div>
 
           {mode === 'bot' && !hasActiveMatch && (
             <>
