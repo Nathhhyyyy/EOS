@@ -1,5 +1,16 @@
-import React from 'react';
-import { CheckCircle2, Download, MoreVertical, PlusSquare, Share, Smartphone, X } from 'lucide-react';
+import React, { useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  Copy,
+  Download,
+  MoreVertical,
+  PlusSquare,
+  Share,
+  Smartphone,
+  X,
+} from 'lucide-react';
 
 interface InstallAppModalProps {
   open: boolean;
@@ -9,12 +20,25 @@ interface InstallAppModalProps {
   onClose: () => void;
 }
 
-function detectPlatform(): 'ios' | 'android' | 'desktop' {
-  if (typeof navigator === 'undefined') return 'desktop';
-  const ua = navigator.userAgent.toLowerCase();
-  if (/iphone|ipad|ipod/.test(ua)) return 'ios';
-  if (/android/.test(ua)) return 'android';
-  return 'desktop';
+function detectEnvironment(): {
+  platform: 'ios' | 'android' | 'desktop';
+  isInAppBrowser: boolean;
+} {
+  if (typeof navigator === 'undefined') {
+    return { platform: 'desktop', isInAppBrowser: false };
+  }
+  const ua = navigator.userAgent;
+  const low = ua.toLowerCase();
+  const platform: 'ios' | 'android' | 'desktop' = /iphone|ipad|ipod/.test(low)
+    ? 'ios'
+    : /android/.test(low)
+      ? 'android'
+      : 'desktop';
+  const isInAppBrowser =
+    /(fban|fbav|instagram|line\/|micromessenger|tiktok|bytedance|snapchat|twitter|; wv\))/i.test(
+      ua
+    );
+  return { platform, isInAppBrowser };
 }
 
 export const InstallAppModal: React.FC<InstallAppModalProps> = ({
@@ -24,8 +48,20 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
   onDirectInstall,
   onClose,
 }) => {
+  const [copiedUrl, setCopiedUrl] = useState(false);
+
   if (!open) return null;
-  const platform = detectPlatform();
+  const { platform, isInAppBrowser } = detectEnvironment();
+
+  const handleCopyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.origin);
+      setCopiedUrl(true);
+      setTimeout(() => setCopiedUrl(false), 2000);
+    } catch {
+      // ignore
+    }
+  };
 
   return (
     <div
@@ -51,7 +87,7 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
         style={{
           borderRadius: '20px',
           padding: '22px',
-          maxWidth: '420px',
+          maxWidth: '430px',
           width: '100%',
           boxShadow: 'var(--shadow)',
           display: 'flex',
@@ -138,8 +174,56 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
                   gap: '8px',
                 }}
               >
-                <Download size={17} /> Install EOS App on Device
+                <Download size={17} /> Install EOS App Now
               </button>
+            )}
+
+            {isInAppBrowser && (
+              <div
+                style={{
+                  borderRadius: '12px',
+                  padding: '12px',
+                  background: 'rgba(245, 158, 11, 0.14)',
+                  border: '1px solid rgba(245, 158, 11, 0.45)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '8px',
+                  fontSize: '0.8rem',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '7px', fontWeight: 800, color: 'var(--gold)' }}>
+                  <AlertTriangle size={15} />
+                  Opened inside an in-app browser
+                </div>
+                <div style={{ color: 'var(--text-muted)', lineHeight: 1.45 }}>
+                  Apps like Messenger, Facebook, or Instagram hide Chrome&apos;s Install menu. Tap{' '}
+                  <strong>⋮ → Open in Chrome</strong> (or copy the link below and open it directly in Chrome / Safari).
+                </div>
+                <button
+                  onClick={handleCopyLink}
+                  className="eos-pill-btn"
+                  style={{ alignSelf: 'flex-start', padding: '6px 11px', fontSize: '0.76rem' }}
+                >
+                  {copiedUrl ? <Check size={13} color="var(--emerald-bright)" /> : <Copy size={13} />}
+                  {copiedUrl ? 'Link Copied!' : 'Copy Site Link'}
+                </button>
+              </div>
+            )}
+
+            {!canDirectPrompt && !isInAppBrowser && (
+              <div
+                style={{
+                  borderRadius: '12px',
+                  padding: '11px 13px',
+                  background: 'rgba(59, 130, 246, 0.1)',
+                  border: '1px solid rgba(59, 130, 246, 0.3)',
+                  fontSize: '0.79rem',
+                  color: 'var(--text-muted)',
+                  lineHeight: 1.45,
+                }}
+              >
+                <strong>Note:</strong> Chrome blocks websites from adding phone icons without an OS confirmation dialog. If Chrome hasn&apos;t unlocked the 1-tap prompt yet, reload once (so the offline worker activates) or use Chrome&apos;s menu below.
+              </div>
             )}
 
             <div
@@ -171,13 +255,13 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
               >
                 <li>
                   {canDirectPrompt
-                    ? 'Tap the blue "Install EOS App on Device" button above.'
-                    : <>Open Chrome&apos;s menu <MoreVertical size={12} style={{ verticalAlign: 'middle' }} /> at the top-right corner.</>}
+                    ? 'Tap "Install EOS App Now" above.'
+                    : <>Open Chrome&apos;s 3-dot menu <MoreVertical size={12} style={{ verticalAlign: 'middle' }} /> at the top-right (make sure you are not in Incognito or Messenger&apos;s browser).</>}
                 </li>
                 <li>
-                  Select <strong>Install app</strong> (or <strong>Add to Home screen → Install</strong>).
+                  Scroll down to <strong>Add to Home screen</strong> or <strong>Install app</strong>.
                 </li>
-                <li>The EOS icon appears on your home screen &amp; opens without a browser bar.</li>
+                <li>Tap <strong>Install</strong> to place the EOS icon on your phone.</li>
               </ol>
             </div>
 
@@ -208,12 +292,12 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
                   lineHeight: 1.5,
                 }}
               >
-                <li>Open this site in <strong>Safari</strong> (iOS requires Safari to pin web apps).</li>
+                <li>Open this site in <strong>Safari</strong>.</li>
                 <li>
-                  Tap the <strong>Share</strong> button <Share size={12} style={{ verticalAlign: 'middle' }} /> in Safari&apos;s toolbar.
+                  Tap <strong>Share</strong> <Share size={12} style={{ verticalAlign: 'middle' }} /> in Safari&apos;s bottom bar.
                 </li>
                 <li>
-                  Scroll down and tap <strong>Add to Home Screen</strong> <PlusSquare size={12} style={{ verticalAlign: 'middle' }} /> → <strong>Add</strong>.
+                  Tap <strong>Add to Home Screen</strong> <PlusSquare size={12} style={{ verticalAlign: 'middle' }} /> → <strong>Add</strong>.
                 </li>
               </ol>
             </div>

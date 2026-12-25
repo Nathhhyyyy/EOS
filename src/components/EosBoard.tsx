@@ -213,10 +213,19 @@ export const EosBoard: React.FC<EosBoardProps> = ({
     };
   }, [interactive, selectedPieceId, hoveredMoveKey, attackKeys, pieces, flipped]);
 
-  // Convert client pointer position to SVG viewBox coordinates
+  // Convert client pointer position to SVG viewBox coordinates (works under CSS rotation & zoom)
   const clientToSvg = (clientX: number, clientY: number) => {
     const svg = svgRef.current;
     if (!svg) return null;
+    const ctm = svg.getScreenCTM?.();
+    if (ctm && typeof DOMPoint !== 'undefined') {
+      try {
+        const pt = new DOMPoint(clientX, clientY).matrixTransform(ctm.inverse());
+        return { x: pt.x, y: pt.y };
+      } catch {
+        // fallback below if matrix is singular
+      }
+    }
     const rect = svg.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return null;
     const vx = -18 + ((clientX - rect.left) / rect.width) * 742;
@@ -376,6 +385,7 @@ export const EosBoard: React.FC<EosBoardProps> = ({
       <svg
       ref={svgRef}
       id="board"
+      className="eos-board-svg"
       viewBox="-18 -6 742 574"
       role="img"
       aria-label="EOS Philippine Chess Board"

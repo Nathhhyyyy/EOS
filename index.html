@@ -15,6 +15,14 @@
     <link rel="apple-touch-icon" sizes="192x192" href="/eos-logo-192.png" />
     <link rel="apple-touch-icon" sizes="512x512" href="/eos-logo.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
+    <script>
+      window.__eosDeferredInstall = null;
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        window.__eosDeferredInstall = e;
+        window.dispatchEvent(new CustomEvent('eos-install-ready'));
+      });
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

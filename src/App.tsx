@@ -104,6 +104,10 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
+interface EosInstallWindow extends Window {
+  __eosDeferredInstall?: BeforeInstallPromptEvent | null;
+}
+
 const THEME_OPTIONS: {
   id: Theme;
   label: string;
@@ -230,7 +234,11 @@ export function App() {
     snapshots: GameSnapshot[];
   } | null>(null);
   const [installPromptEvent, setInstallPromptEvent] =
-    useState<BeforeInstallPromptEvent | null>(null);
+    useState<BeforeInstallPromptEvent | null>(() =>
+      typeof window !== 'undefined'
+        ? (window as EosInstallWindow).__eosDeferredInstall ?? null
+        : null
+    );
   const [installModalOpen, setInstallModalOpen] = useState(false);
   const [installBannerDismissed, setInstallBannerDismissed] = useState<boolean>(() => {
     try {
@@ -390,13 +398,21 @@ export function App() {
 
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();
+      (window as EosInstallWindow).__eosDeferredInstall = e as BeforeInstallPromptEvent;
       setInstallPromptEvent(e as BeforeInstallPromptEvent);
     };
+    const onEarlyInstallReady = () => {
+      const deferred = (window as EosInstallWindow).__eosDeferredInstall;
+      if (deferred) setInstallPromptEvent(deferred);
+    };
     const onAppInstalled = () => {
+      (window as EosInstallWindow).__eosDeferredInstall = null;
       setInstallPromptEvent(null);
       setIsStandalone(true);
     };
+    onEarlyInstallReady();
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('eos-install-ready', onEarlyInstallReady);
     window.addEventListener('appinstalled', onAppInstalled);
 
     return () => {
@@ -406,6 +422,7 @@ export function App() {
       window.removeEventListener('focus', refreshLobbyFromCloud);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('eos-install-ready', onEarlyInstallReady);
       window.removeEventListener('appinstalled', onAppInstalled);
       window.clearInterval(pollId);
     };
@@ -730,12 +747,15 @@ export function App() {
   }, []);
 
   const handleDirectInstall = useCallback(async () => {
-    if (!installPromptEvent) {
+    const promptEvt =
+      installPromptEvent ?? (window as EosInstallWindow).__eosDeferredInstall ?? null;
+    if (!promptEvt) {
       setInstallModalOpen(true);
       return;
     }
-    await installPromptEvent.prompt();
-    const choice = await installPromptEvent.userChoice.catch(() => ({ outcome: 'dismissed' as const }));
+    await promptEvt.prompt();
+    const choice = await promptEvt.userChoice.catch(() => ({ outcome: 'dismissed' as const }));
+    (window as EosInstallWindow).__eosDeferredInstall = null;
     setInstallPromptEvent(null);
     if (choice.outcome === 'accepted') {
       setIsStandalone(true);
@@ -743,7 +763,9 @@ export function App() {
   }, [installPromptEvent]);
 
   const handleOpenInstall = useCallback(() => {
-    if (installPromptEvent) {
+    const promptEvt =
+      installPromptEvent ?? (window as EosInstallWindow).__eosDeferredInstall ?? null;
+    if (promptEvt) {
       void handleDirectInstall();
     } else {
       setInstallModalOpen(true);

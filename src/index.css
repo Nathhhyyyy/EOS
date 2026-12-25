@@ -415,6 +415,18 @@ a {
   overflow: hidden;
 }
 
+.eos-board-svg {
+  display: block;
+}
+
+.eos-landscape-huds {
+  display: none;
+}
+
+.eos-landscape-only-pill {
+  display: none !important;
+}
+
 .eos-board-scroll {
   width: 100%;
   overflow-x: auto;
@@ -565,6 +577,132 @@ a {
 
 .eos-shell.eos-focus-mode .eos-main-wrap {
   padding-bottom: 10px !important;
+}
+
+/* Shared Mobile Landscape Arena Grid Rules (applied on true landscape OR rotated Theater mode) */
+.eos-play-shell.eos-theater-landscape {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100dvh;
+  height: 100dvw;
+  max-width: none;
+  margin: 0;
+  padding: 6px 8px;
+  transform-origin: top left;
+  transform: rotate(90deg) translateY(-100%);
+  z-index: 80;
+  background: var(--bg);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.eos-play-shell.eos-theater-landscape .eos-arena-grid {
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 285px);
+  gap: 8px;
+  align-items: stretch;
+  flex: 1;
+  min-height: 0;
+}
+
+.eos-play-shell.eos-theater-landscape .eos-board-stage {
+  gap: 4px;
+  min-height: 0;
+  justify-content: center;
+}
+
+.eos-play-shell.eos-theater-landscape .eos-portrait-hud,
+.eos-play-shell.eos-theater-landscape .eos-spotlight-bar,
+.eos-play-shell.eos-theater-landscape .eos-mobile-only-bar {
+  display: none !important;
+}
+
+.eos-play-shell.eos-theater-landscape .eos-landscape-huds {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.eos-play-shell.eos-theater-landscape .eos-landscape-only-pill {
+  display: inline-flex !important;
+}
+
+.eos-play-shell.eos-theater-landscape .eos-board-frame {
+  padding: 3px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.eos-play-shell.eos-theater-landscape .eos-board-svg {
+  width: auto !important;
+  max-width: 100%;
+  max-height: calc(100dvw - 26px);
+  margin: 0 auto;
+}
+
+.eos-play-shell.eos-theater-landscape .eos-play-dock {
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 10px !important;
+  gap: 8px !important;
+}
+
+/* Native Mobile Landscape Breakpoint (physical sideways phone / small tablet) */
+@media (orientation: landscape) and (max-height: 620px) {
+  .eos-shell:has(.eos-play-shell) .eos-sidebar,
+  .eos-shell:has(.eos-play-shell) .eos-mobile-header,
+  .eos-shell:has(.eos-play-shell) .eos-mobile-bottombar {
+    display: none !important;
+  }
+  .eos-shell:has(.eos-play-shell) .eos-main-wrap {
+    padding-bottom: 0 !important;
+  }
+  .eos-play-shell {
+    max-width: none;
+    padding: 5px 8px;
+  }
+  .eos-arena-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(235px, 305px);
+    gap: 10px;
+    align-items: stretch;
+  }
+  .eos-portrait-hud,
+  .eos-spotlight-bar,
+  .eos-mobile-only-bar {
+    display: none !important;
+  }
+  .eos-landscape-huds {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .eos-landscape-only-pill {
+    display: inline-flex !important;
+  }
+  .eos-board-stage {
+    gap: 4px;
+    justify-content: center;
+  }
+  .eos-board-frame {
+    padding: 3px;
+    border-radius: 12px;
+  }
+  .eos-board-svg {
+    width: auto !important;
+    max-width: 100%;
+    max-height: calc(100dvh - 24px);
+    margin: 0 auto;
+  }
+  .eos-play-dock {
+    max-height: calc(100dvh - 12px);
+    overflow-y: auto;
+    padding: 10px !important;
+    gap: 8px !important;
+  }
 }
 
 /* Smooth modal / button micro-polish */

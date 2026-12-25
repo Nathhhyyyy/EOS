@@ -11,6 +11,7 @@ import {
   Minimize2,
   Palette,
   RotateCcw,
+  RotateCw,
   Sparkles,
   Tags,
   Trophy,
@@ -194,6 +195,10 @@ export const PlayView: React.FC<PlayViewProps> = ({
   const [untimed, setUntimed] = useState<boolean>(false);
   const [gameStarted, setGameStarted] = useState<boolean>(true);
   const [boardZoomed, setBoardZoomed] = useState<boolean>(false);
+  const [landscapeMode, setLandscapeMode] = useState<boolean>(false);
+  const [isViewportLandscape, setIsViewportLandscape] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth > window.innerHeight : false
+  );
   const [showPieceLabels, setShowPieceLabels] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem('eos_piece_labels');
@@ -281,6 +286,63 @@ export const PlayView: React.FC<PlayViewProps> = ({
       return next;
     });
   }, []);
+
+  useEffect(() => {
+    const syncOrient = () => {
+      setIsViewportLandscape(window.innerWidth > window.innerHeight);
+    };
+    window.addEventListener('resize', syncOrient);
+    window.addEventListener('orientationchange', syncOrient);
+    return () => {
+      window.removeEventListener('resize', syncOrient);
+      window.removeEventListener('orientationchange', syncOrient);
+    };
+  }, []);
+
+  const handleToggleLandscape = useCallback(async () => {
+    if (!landscapeMode) {
+      setLandscapeMode(true);
+      try {
+        const docEl = document.documentElement;
+        if (docEl.requestFullscreen && !document.fullscreenElement) {
+          await docEl.requestFullscreen().catch(() => {});
+        }
+        const orient = screen.orientation as ScreenOrientation & {
+          lock?: (o: string) => Promise<void>;
+        };
+        if (orient?.lock) {
+          await orient.lock('landscape').catch(() => {});
+        }
+      } catch {
+        // Fallback to CSS Theater Landscape when browser forbids orientation lock
+      }
+      setIsViewportLandscape(window.innerWidth > window.innerHeight);
+    } else {
+      setLandscapeMode(false);
+      try {
+        const orient = screen.orientation as ScreenOrientation & { unlock?: () => void };
+        orient?.unlock?.();
+        if (document.fullscreenElement && document.exitFullscreen) {
+          await document.exitFullscreen().catch(() => {});
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }, [landscapeMode]);
+
+  useEffect(() => {
+    return () => {
+      try {
+        const orient = screen.orientation as ScreenOrientation & { unlock?: () => void };
+        orient?.unlock?.();
+      } catch {
+        // ignore
+      }
+    };
+  }, []);
+
+  const theaterLandscape = landscapeMode && !isViewportLandscape;
 
   const clearBotTimers = useCallback(() => {
     for (const id of botTimersRef.current) window.clearTimeout(id);
@@ -1773,7 +1835,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
         : `${skin.secondSide.label} wins!`;
 
   return (
-    <div className="eos-play-shell">
+    <div className={`eos-play-shell${theaterLandscape ? ' eos-theater-landscape' : ''}`}>
       {activeTournamentMatch && (
         <div
           className="eos-glass"
@@ -1827,7 +1889,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
       <div className="eos-arena-grid">
         {/* Board Stage */}
         <div className="eos-board-stage">
-          {renderHudBar(topSide)}
+          <div className="eos-portrait-hud">{renderHudBar(topSide)}</div>
 
           {/* Accurate Engine Evaluation Bar */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -1990,11 +2052,11 @@ export const PlayView: React.FC<PlayViewProps> = ({
             )}
           </div>
 
-          {renderHudBar(bottomSide)}
+          <div className="eos-portrait-hud">{renderHudBar(bottomSide)}</div>
 
           {/* Piece Spotlight & Magnified Inspector Bar */}
           <div
-            className="eos-glass"
+            className="eos-glass eos-spotlight-bar"
             style={{
               borderRadius: '12px',
               padding: '7px 10px',
@@ -2088,6 +2150,21 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
           {/* Instant Phone Action Strip right under the board */}
           <div className="eos-mobile-only-bar">
+            <button
+              onClick={handleToggleLandscape}
+              className="eos-pill-btn"
+              title="Landscape Fullscreen View (Larger Board & Pieces)"
+              style={{
+                padding: '7px 9px',
+                fontSize: '0.73rem',
+                color: landscapeMode ? 'var(--emerald-bright)' : 'var(--accent-bright)',
+                borderColor: landscapeMode ? 'var(--emerald-bright)' : 'rgba(59,130,246,0.45)',
+                gap: '4px',
+              }}
+            >
+              <RotateCw size={13} />
+              <span>Wide</span>
+            </button>
             <button
               onClick={onToggleFocusMode}
               className="eos-pill-btn"
@@ -2205,7 +2282,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
         {/* Calm Minimal Sidebar Dock */}
         <aside
-          className="eos-glass"
+          className="eos-glass eos-play-dock"
           style={{
             borderRadius: '16px',
             padding: '14px',
@@ -2214,6 +2291,11 @@ export const PlayView: React.FC<PlayViewProps> = ({
             gap: '12px',
           }}
         >
+          {/* Compact Dual HUD Bars shown in Phone Landscape Mode so Board gets 100% height */}
+          <div className="eos-landscape-huds">
+            {renderHudBar(topSide)}
+            {renderHudBar(bottomSide)}
+          </div>
           {/* Top Utility Icons */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' }}>
             <div style={{ display: 'flex', gap: '5px' }}>
@@ -2281,6 +2363,21 @@ export const PlayView: React.FC<PlayViewProps> = ({
             </div>
 
             <div style={{ display: 'flex', gap: '4px' }}>
+              <button
+                onClick={handleToggleLandscape}
+                title={landscapeMode ? 'Exit Landscape View' : 'Mobile Landscape View (Bigger Board)'}
+                className="eos-pill-btn"
+                style={{
+                  padding: '0 7px',
+                  height: '30px',
+                  fontSize: '0.68rem',
+                  color: landscapeMode ? 'var(--emerald-bright)' : undefined,
+                  borderColor: landscapeMode ? 'var(--emerald-bright)' : undefined,
+                }}
+              >
+                <RotateCw size={12} />
+                <span className="eos-landscape-only-pill">{landscapeMode ? 'Portrait' : 'Wide'}</span>
+              </button>
               <button
                 onClick={onOpenBoardSkins}
                 title="Board Skins & Piece Colors"
