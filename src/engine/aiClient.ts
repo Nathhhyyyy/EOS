@@ -1,11 +1,16 @@
 import { Piece, Side } from './eos';
 import { BotId, chooseBotPlan } from './bots';
-import { BotTurnPlan, chooseKristelPlan, KristelLevel } from './kristel';
-import type { AiWorkerRequest, AiWorkerResponse } from './ai.worker';
+import {
+  BotTurnPlan,
+  chooseKristelPlan,
+  evaluateBoardAdvantage,
+  KristelLevel,
+} from './kristel';
+import type { AiWorkerRequest, AiWorkerResponse, EvalResult } from './ai.worker';
 
 let workerInstance: Worker | null = null;
 let reqSeq = 1;
-const pending = new Map<number, (plan: BotTurnPlan | null) => void>();
+const pending = new Map<number, (res: AiWorkerResponse) => void>();
 
 function getWorker(): Worker | null {
   if (typeof window === 'undefined' || typeof Worker === 'undefined') return null;
@@ -18,11 +23,13 @@ function getWorker(): Worker | null {
         const cb = pending.get(ev.data.id);
         if (cb) {
           pending.delete(ev.data.id);
-          cb(ev.data.plan);
+          cb(ev.data);
         }
       };
       workerInstance.onerror = () => {
-        for (const [, cb] of pending) cb(null);
+        for (const [id, cb] of pending) {
+          cb({ id, plan: null });
+        }
         pending.clear();
         workerInstance = null;
       };
@@ -45,7 +52,7 @@ export function chooseBotPlanAsync(
   }
   const id = reqSeq++;
   return new Promise((resolve) => {
-    pending.set(id, resolve);
+    pending.set(id, (res) => resolve(res.plan ?? null));
     const msg: AiWorkerRequest = {
       id,
       kind: 'bot',
@@ -69,13 +76,36 @@ export function chooseHintPlanAsync(
   }
   const id = reqSeq++;
   return new Promise((resolve) => {
-    pending.set(id, resolve);
+    pending.set(id, (res) => resolve(res.plan ?? null));
     const msg: AiWorkerRequest = {
       id,
       kind: 'hint',
       pieces,
       aiSide: side,
       level,
+    };
+    w.postMessage(msg);
+  });
+}
+
+export function evaluateBoardAsync(
+  pieces: readonly Piece[],
+  sideToMove: Side
+): Promise<EvalResult> {
+  const w = getWorker();
+  if (!w) {
+    return Promise.resolve(evaluateBoardAdvantage(pieces, sideToMove));
+  }
+  const id = reqSeq++;
+  return new Promise((resolve) => {
+    pending.set(id, (res) =>
+      resolve(res.evalResult ?? evaluateBoardAdvantage(pieces, sideToMove))
+    );
+    const msg: AiWorkerRequest = {
+      id,
+      kind: 'eval',
+      pieces,
+      aiSide: sideToMove,
     };
     w.postMessage(msg);
   });

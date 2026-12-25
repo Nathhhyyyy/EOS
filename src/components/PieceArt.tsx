@@ -172,7 +172,7 @@ const OUTER_PATHS: Record<PieceType, string> = {
 /**
  * Renders an EOS piece centered around (0, 0) within the board disc.
  */
-export const PieceArtGroup: React.FC<PieceArtProps> = ({
+export const PieceArtGroup: React.FC<PieceArtProps> = React.memo(({
   type,
   side,
   pieceStyle = 'figurine',
@@ -367,7 +367,7 @@ export const PieceArtGroup: React.FC<PieceArtProps> = ({
       </g>
     </g>
   );
-};
+});
 
 export const PieceIcon: React.FC<{
   type: PieceType;

@@ -171,26 +171,46 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
           </div>
         ) : (
           <>
+            <a
+              href="https://github.com/Nathhhyyyy/EOS/releases/latest/download/EOS-Philippine-Chess.apk"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="eos-cta-primary"
+              style={{
+                width: '100%',
+                borderRadius: '12px',
+                padding: '12px 16px',
+                fontWeight: 800,
+                fontSize: '0.92rem',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '8px',
+                textDecoration: 'none',
+              }}
+            >
+              <Download size={17} /> Download Android APK (.apk)
+            </a>
+
             {canDirectPrompt && (
               <button
                 onClick={async () => {
                   await onDirectInstall();
                   onClose();
                 }}
-                className="eos-cta-primary"
+                className="eos-pill-btn"
                 style={{
                   width: '100%',
                   borderRadius: '12px',
-                  padding: '12px 16px',
+                  padding: '10px 16px',
                   fontWeight: 800,
-                  fontSize: '0.94rem',
-                  display: 'flex',
-                  alignItems: 'center',
+                  fontSize: '0.86rem',
+                  color: 'var(--emerald-bright)',
+                  borderColor: 'rgba(16, 185, 129, 0.45)',
                   justifyContent: 'center',
-                  gap: '8px',
                 }}
               >
-                <Download size={17} /> Install EOS App Now
+                <Download size={15} /> Or Install Browser Web App
               </button>
             )}
 

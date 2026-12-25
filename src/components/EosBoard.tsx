@@ -56,7 +56,7 @@ export interface EosBoardProps {
   blurred?: boolean;
 }
 
-export const EosBoard: React.FC<EosBoardProps> = ({
+export const EosBoard: React.FC<EosBoardProps> = React.memo(({
   pieces,
   selectedPieceId,
   lastMove,
@@ -427,9 +427,6 @@ export const EosBoard: React.FC<EosBoardProps> = ({
           <stop offset="0%" stopColor={skin.discFillTop} />
           <stop offset="100%" stopColor={skin.discFillBot} />
         </radialGradient>
-        <filter id="pieceShadow" x="-25%" y="-25%" width="150%" height="150%">
-          <feDropShadow dx="0" dy="2.2" stdDeviation="2.2" floodColor="rgba(0,0,0,0.34)" />
-        </filter>
         <marker
           id="hintArrowHead"
           markerWidth="7"
@@ -754,8 +751,10 @@ export const EosBoard: React.FC<EosBoardProps> = ({
             {/* Hit disc so clicking anywhere on the piece silhouette registers */}
             <circle cx={0} cy={0} r={22} fill="transparent" />
 
+            {/* Fast zero-blur shadow disc replaces 34 GPU feDropShadow passes on mobile */}
+            <ellipse cx={0} cy={3.5} rx={15} ry={12} fill="rgba(0,0,0,0.26)" pointerEvents="none" />
+
             <g
-              filter="url(#pieceShadow)"
               className={`eos-piece-inner${isSelected ? ' eos-is-selected' : ''}${
                 isHighlighted ? ' eos-is-highlighted' : ''
               }${isClickable ? ' eos-can-interact' : ''}`}
@@ -858,4 +857,4 @@ export const EosBoard: React.FC<EosBoardProps> = ({
       </svg>
     </div>
   );
-};
+});

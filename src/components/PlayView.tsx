@@ -22,7 +22,11 @@ import {
   Wifi,
   WifiOff,
 } from 'lucide-react';
-import { chooseBotPlanAsync, chooseHintPlanAsync } from '../engine/aiClient';
+import {
+  chooseBotPlanAsync,
+  chooseHintPlanAsync,
+  evaluateBoardAsync,
+} from '../engine/aiClient';
 import { BoardSkinId, getBoardSkin } from '../engine/boardThemes';
 import { BotId, getBotById } from '../engine/bots';
 import {
@@ -51,7 +55,7 @@ import {
   SPOTS,
   undoTurns,
 } from '../engine/eos';
-import { evaluateBoardAdvantage, KristelLevel } from '../engine/kristel';
+import type { KristelLevel } from '../engine/kristel';
 import {
   ActiveTournamentMatch,
   OpponentMode,
@@ -925,11 +929,24 @@ export const PlayView: React.FC<PlayViewProps> = ({
     !isWaitingForRemote &&
     !isReviewingHistory;
 
-  // Accurate tactical evaluation bar (material + threats + Supremo danger + mobility)
-  const tacticalEval = useMemo(
-    () => evaluateBoardAdvantage(displayedSnapshot.pieces, displayedSnapshot.turn),
-    [displayedSnapshot.pieces, displayedSnapshot.turn]
-  );
+  // Offloaded Web Worker tactical evaluation bar (0ms main-thread block)
+  const [tacticalEval, setTacticalEval] = useState<{
+    redScore: number;
+    redPct: number;
+    label: string;
+  }>({ redScore: 0, redPct: 50, label: '0.0' });
+
+  useEffect(() => {
+    let cancelled = false;
+    evaluateBoardAsync(displayedSnapshot.pieces, displayedSnapshot.turn)
+      .then((res) => {
+        if (!cancelled) setTacticalEval(res);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [displayedSnapshot.pieces, displayedSnapshot.turn]);
 
   const threatenedSupremoIds = useMemo(() => {
     const ids = new Set<string>();
@@ -1826,6 +1843,15 @@ export const PlayView: React.FC<PlayViewProps> = ({
     return null;
   }, [focusedPiece, highlightType, gameState.turn]);
 
+  const handleDeselect = useCallback(() => {
+    setFocusedSpotKey(null);
+    setInspectedPiece(null);
+    setHighlightType(null);
+    if (boardInteractive && gameState.phase === 'IDLE') {
+      setGameState((prev) => selectPiece(prev, null));
+    }
+  }, [boardInteractive, gameState.phase]);
+
   const winnerLabel =
     gameState.result?.winner === 'draw'
       ? 'Draw'
@@ -1925,14 +1951,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   onInspectPiece={setInspectedPiece}
                   onMoveToSpot={handleMoveToSpot}
                   onCaptureTarget={handleCaptureTarget}
-                  onDeselect={() => {
-                    setFocusedSpotKey(null);
-                    setInspectedPiece(null);
-                    setHighlightType(null);
-                    if (boardInteractive && gameState.phase === 'IDLE') {
-                      setGameState((prev) => selectPiece(prev, null));
-                    }
-                  }}
+                  onDeselect={handleDeselect}
                   blurred={Boolean(gameState.result) && !overlayDismissed}
                 />
               </div>

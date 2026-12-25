@@ -14,9 +14,7 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import { AuthModal } from './components/AuthModal';
 import { UserAvatarBadge } from './components/BotAvatar';
-import { CommandPalette } from './components/CommandPalette';
 import { EosEmblem } from './components/EosEmblem';
 import { GuestStats, HomeView } from './components/HomeView';
 import type { PieceStyle } from './components/PieceArt';
@@ -65,6 +63,12 @@ import {
   SoundPackId,
 } from './utils/sound';
 
+const AuthModal = lazy(() =>
+  import('./components/AuthModal').then((m) => ({ default: m.AuthModal }))
+);
+const CommandPalette = lazy(() =>
+  import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette }))
+);
 const PlayView = lazy(() =>
   import('./components/PlayView').then((m) => ({ default: m.PlayView }))
 );
@@ -249,7 +253,12 @@ export function App() {
   });
   const [isStandalone, setIsStandalone] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
+    const capNative = Boolean(
+      (window as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor
+        ?.isNativePlatform?.()
+    );
     return (
+      capNative ||
       window.matchMedia('(display-mode: standalone)').matches ||
       (navigator as { standalone?: boolean }).standalone === true
     );
@@ -338,7 +347,13 @@ export function App() {
     []
   );
 
-  const refreshLobbyFromCloud = useCallback(() => {
+  const lastRefreshMsRef = useRef<number>(0);
+
+  const refreshLobbyFromCloud = useCallback((force = false) => {
+    const now = Date.now();
+    if (!force && now - lastRefreshMsRef.current < 4500) return;
+    lastRefreshMsRef.current = now;
+
     fetchTournamentsWithMetaAsync()
       .then((res) => {
         setTournaments(res.events);
@@ -388,13 +403,17 @@ export function App() {
       setOnlineRooms(updated);
     });
 
+    const onFocus = () => refreshLobbyFromCloud();
     const onVisibility = () => {
       if (document.visibilityState === 'visible') refreshLobbyFromCloud();
     };
-    window.addEventListener('focus', refreshLobbyFromCloud);
+    window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onVisibility);
 
-    const pollId = window.setInterval(refreshLobbyFromCloud, 10000);
+    const pollId = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      refreshLobbyFromCloud(true);
+    }, 22000);
 
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();
@@ -419,7 +438,7 @@ export function App() {
       authSub?.unsubscribe();
       unsubTourneys();
       unsubRooms();
-      window.removeEventListener('focus', refreshLobbyFromCloud);
+      window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
       window.removeEventListener('eos-install-ready', onEarlyInstallReady);
@@ -763,14 +782,8 @@ export function App() {
   }, [installPromptEvent]);
 
   const handleOpenInstall = useCallback(() => {
-    const promptEvt =
-      installPromptEvent ?? (window as EosInstallWindow).__eosDeferredInstall ?? null;
-    if (promptEvt) {
-      void handleDirectInstall();
-    } else {
-      setInstallModalOpen(true);
-    }
-  }, [installPromptEvent, handleDirectInstall]);
+    setInstallModalOpen(true);
+  }, []);
 
   const handleRecordResult = useCallback(
     (
@@ -1518,43 +1531,47 @@ export function App() {
       </div>
 
       {/* Quick Command Hub (Ctrl+K / Cmd+K) */}
-      <CommandPalette
-        open={cmdOpen}
-        onClose={() => setCmdOpen(false)}
-        onNavigate={(p) => setPage(p)}
-        onPlayBot={(botId) => {
-          setSelectedBotId(botId);
-          setActiveTournamentMatch(null);
-          setQuickLaunchConfig(null);
-          setPlayMode('bot');
-          setPage('play');
-        }}
-        onOpenTheme={() => setThemeModalOpen(true)}
-        onOpenAuth={() => {
-          setAuthInitialTab('login');
-          setAuthModalOpen(true);
-        }}
-        pieceStyle={pieceStyle}
-        onTogglePieceStyle={() =>
-          setPieceStyle((s) => (s === 'figurine' ? 'disc' : 'figurine'))
-        }
-      />
+      <Suspense fallback={null}>
+        {cmdOpen && (
+          <CommandPalette
+            open={cmdOpen}
+            onClose={() => setCmdOpen(false)}
+            onNavigate={(p) => setPage(p)}
+            onPlayBot={(botId) => {
+              setSelectedBotId(botId);
+              setActiveTournamentMatch(null);
+              setQuickLaunchConfig(null);
+              setPlayMode('bot');
+              setPage('play');
+            }}
+            onOpenTheme={() => setThemeModalOpen(true)}
+            onOpenAuth={() => {
+              setAuthInitialTab('login');
+              setAuthModalOpen(true);
+            }}
+            pieceStyle={pieceStyle}
+            onTogglePieceStyle={() =>
+              setPieceStyle((s) => (s === 'figurine' ? 'disc' : 'figurine'))
+            }
+          />
+        )}
 
-      {/* Auth Modal */}
-      {authModalOpen && (
-        <AuthModal
-          initialTab={authInitialTab}
-          onClose={() => setAuthModalOpen(false)}
-          onAuthenticated={(acc) => {
-            setAccount(acc);
-            setAuthModalOpen(false);
-          }}
-          onContinueAsGuest={() => {
-            handleLogout();
-            setAuthModalOpen(false);
-          }}
-        />
-      )}
+        {/* Auth Modal */}
+        {authModalOpen && (
+          <AuthModal
+            initialTab={authInitialTab}
+            onClose={() => setAuthModalOpen(false)}
+            onAuthenticated={(acc) => {
+              setAccount(acc);
+              setAuthModalOpen(false);
+            }}
+            onContinueAsGuest={() => {
+              handleLogout();
+              setAuthModalOpen(false);
+            }}
+          />
+        )}
+      </Suspense>
 
       {/* Lazy Modals */}
       <Suspense fallback={null}>
