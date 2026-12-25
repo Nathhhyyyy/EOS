@@ -209,6 +209,8 @@ export function chooseBotPlan(
   let bestBias = -Infinity;
 
   const sample = [basePlan, ...plans.slice(0, 14)];
+  const movedCount = pieces.filter((p) => p.hasMoved).length;
+  const scoredCandidates: { plan: BotTurnPlan; bias: number }[] = [];
   for (const plan of sample) {
     const p = occ.get(
       pieces.find((x) => x.id === plan.pieceId)?.spotKey ?? -1
@@ -222,7 +224,7 @@ export function chooseBotPlan(
       return plan;
     }
 
-    let bias = plan === basePlan ? 35 : 0;
+    let bias = plan === basePlan ? (movedCount < 6 ? 16 : 35) : 0;
     bias += totalCaps * 24 * bot.aggression;
 
     if (p) {
@@ -257,10 +259,17 @@ export function chooseBotPlan(
       }
     }
 
+    scoredCandidates.push({ plan, bias });
     if (bias > bestBias) {
       bestBias = bias;
       bestPlan = plan;
     }
+  }
+
+  if (movedCount < 6 && scoredCandidates.length > 2) {
+    scoredCandidates.sort((a, b) => b.bias - a.bias);
+    const pool = scoredCandidates.slice(0, 3);
+    return pool[Math.floor(Math.random() * pool.length)].plan;
   }
 
   return bestPlan;

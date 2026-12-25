@@ -5,12 +5,14 @@ import {
   Edit3,
   Globe,
   GraduationCap,
+  Palette,
   Play,
   Plus,
   Trophy,
   Users,
 } from 'lucide-react';
 import { getRankForRating, RANK_LADDER } from '../engine/auth';
+import { BoardSkinId, getBoardSkin } from '../engine/boardThemes';
 import { BOT_ROSTER, BotId, getBotById } from '../engine/bots';
 import { PIECE_DEFS, PIECE_ORDER, PieceType } from '../engine/eos';
 import { KRISTEL_TIERS, KristelLevel } from '../engine/kristel';
@@ -18,7 +20,6 @@ import { OnlineRoom } from '../engine/onlineRooms';
 import { TournamentEvent } from '../engine/tournaments';
 import { isOnlineConfigured } from '../lib/supabase';
 import { BotAvatar } from './BotAvatar';
-import { EosEmblem } from './EosEmblem';
 import { PieceStyle } from './PieceArt';
 import { MiniPieceToken } from './RulesPanel';
 
@@ -41,10 +42,12 @@ interface HomeViewProps {
   kristelLevel: KristelLevel;
   onSelectKristelLevel: (level: KristelLevel) => void;
   pieceStyle: PieceStyle;
+  boardSkin: BoardSkinId;
   onChangePieceStyle: (style: PieceStyle) => void;
+  onOpenBoardSkins: () => void;
   onlineRooms: OnlineRoom[];
   tournaments: TournamentEvent[];
-  onOpenOnlineLobby: (tab?: 'rooms' | 'tournaments') => void;
+  onOpenOnlineLobby: (tab?: 'rooms' | 'tournaments' | 'leaderboard') => void;
   onQuickHostOnline: (minutes: number, increment: number) => void;
   onJoinOnlineRoom: (room: OnlineRoom) => void;
   onPlayVsBot: () => void;
@@ -66,7 +69,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
   kristelLevel,
   onSelectKristelLevel,
   pieceStyle,
+  boardSkin,
   onChangePieceStyle,
+  onOpenBoardSkins,
   onlineRooms,
   tournaments,
   onOpenOnlineLobby,
@@ -152,8 +157,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '6px',
-                  padding: '4px 10px 4px 6px',
+                  gap: '5px',
+                  padding: '4px 10px',
                   borderRadius: '999px',
                   background: 'var(--gold-soft)',
                   border: '1px solid var(--border-strong)',
@@ -162,7 +167,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   color: 'var(--emerald-bright)',
                 }}
               >
-                <EosEmblem size={18} />
                 <Globe size={12} /> {isOnlineConfigured ? 'Global Online' : 'Live Lobby'}
               </span>
 
@@ -554,17 +558,27 @@ export const HomeView: React.FC<HomeViewProps> = ({
             gap: '12px',
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
             <span style={{ fontSize: '0.94rem', fontWeight: 800 }}>
               {pieceDef.name}
             </span>
-            <button
-              onClick={() => onChangePieceStyle(pieceStyle === 'figurine' ? 'disc' : 'figurine')}
-              className="eos-pill-btn"
-              style={{ padding: '4px 10px', fontSize: '0.72rem' }}
-            >
-              {pieceStyle === 'figurine' ? 'Sculpted' : 'Disc'}
-            </button>
+            <div style={{ display: 'flex', gap: '4px' }}>
+              <button
+                onClick={onOpenBoardSkins}
+                className="eos-pill-btn"
+                title={`Board theme: ${getBoardSkin(boardSkin).name}`}
+                style={{ padding: '4px 9px', fontSize: '0.7rem', color: 'var(--emerald-bright)' }}
+              >
+                <Palette size={11} /> {getBoardSkin(boardSkin).name.split(' ')[0]}
+              </button>
+              <button
+                onClick={() => onChangePieceStyle(pieceStyle === 'figurine' ? 'disc' : 'figurine')}
+                className="eos-pill-btn"
+                style={{ padding: '4px 10px', fontSize: '0.7rem' }}
+              >
+                {pieceStyle === 'figurine' ? 'Sculpted' : 'Disc'}
+              </button>
+            </div>
           </div>
 
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: '4px', overflowX: 'auto' }}>
@@ -584,7 +598,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     placeItems: 'center',
                   }}
                 >
-                  <MiniPieceToken type={code} pieceStyle={pieceStyle} size={30} />
+                  <MiniPieceToken type={code} pieceStyle={pieceStyle} boardSkin={boardSkin} size={30} />
                 </button>
               );
             })}

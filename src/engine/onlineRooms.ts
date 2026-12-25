@@ -16,6 +16,8 @@ export interface OnlineRoom {
   guestAvatarId: number | null;
   minutes: number;
   increment: number;
+  isPrivate?: boolean;
+  password?: string;
   status: OnlineRoomStatus;
   createdAt: string;
 }
@@ -56,7 +58,7 @@ export async function fetchOnlineRoomsAsync(): Promise<OnlineRoom[]> {
       .select('id, state, updated_at')
       .is('tournament_id', null)
       .order('updated_at', { ascending: false })
-      .limit(24);
+      .limit(32);
     if (!error && data) {
       const rooms: OnlineRoom[] = [];
       for (const row of data) {
@@ -71,6 +73,19 @@ export async function fetchOnlineRoomsAsync(): Promise<OnlineRoom[]> {
   return loadLocalOnlineRooms().filter((r) => r.status !== 'finished');
 }
 
+export async function fetchOnlineRoomByIdAsync(roomId: string): Promise<OnlineRoom | null> {
+  if (isOnlineConfigured && supabase) {
+    const { data } = await supabase
+      .from('online_matches')
+      .select('state')
+      .eq('id', roomId)
+      .maybeSingle();
+    const st = data?.state as { room?: OnlineRoom } | null;
+    if (st?.room) return st.room;
+  }
+  return loadLocalOnlineRooms().find((r) => r.id === roomId) ?? null;
+}
+
 export async function createOnlineRoomAsync(input: {
   hostId: string;
   hostName: string;
@@ -79,8 +94,11 @@ export async function createOnlineRoomAsync(input: {
   hostSide?: Side;
   minutes: number;
   increment: number;
+  isPrivate?: boolean;
+  password?: string;
 }): Promise<{ ok: true; room: OnlineRoom } | { ok: false; error: string }> {
   const hostSide: Side = input.hostSide ?? 'red';
+  const cleanPassword = input.isPrivate ? (input.password ?? '').trim() : '';
   const room: OnlineRoom = {
     id: `room-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
     hostId: input.hostId,
@@ -94,6 +112,8 @@ export async function createOnlineRoomAsync(input: {
     guestAvatarId: null,
     minutes: input.minutes,
     increment: input.increment,
+    isPrivate: Boolean(input.isPrivate && cleanPassword),
+    ...(cleanPassword ? { password: cleanPassword } : {}),
     status: 'waiting',
     createdAt: new Date().toISOString(),
   };
@@ -112,6 +132,9 @@ export async function createOnlineRoomAsync(input: {
         matchId: room.id,
         snapshot: initial,
         clocksMs: { red: baseMs, blue: baseMs },
+        clocksAtTurnStart: { red: baseMs, blue: baseMs },
+        turnStartedAt: null,
+        chat: [],
         senderClientId: input.hostId,
       },
       updated_at: new Date().toISOString(),
@@ -129,8 +152,32 @@ export async function createOnlineRoomAsync(input: {
 
 export async function joinOnlineRoomAsync(
   room: OnlineRoom,
-  guest: { id: string; name: string; rating: number; avatarId: number }
+  guest: { id: string; name: string; rating: number; avatarId: number },
+  passwordInput = ''
 ): Promise<{ ok: true; room: OnlineRoom } | { ok: false; error: string }> {
+  if (isOnlineConfigured && supabase) {
+    const { data, error } = await supabase.rpc('join_online_room_atomic', {
+      p_room_id: room.id,
+      p_guest_id: guest.id,
+      p_guest_name: guest.name,
+      p_guest_rating: guest.rating,
+      p_guest_avatar_id: guest.avatarId,
+      p_password: passwordInput.trim(),
+    });
+
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+    return { ok: true, room: data as OnlineRoom };
+  }
+
+  if (room.status !== 'waiting') {
+    return { ok: false, error: 'This table is already full or finished.' };
+  }
+  if (room.password && room.password !== passwordInput.trim()) {
+    return { ok: false, error: 'Incorrect room password.' };
+  }
+
   const updated: OnlineRoom = {
     ...room,
     guestId: guest.id,
@@ -140,42 +187,6 @@ export async function joinOnlineRoomAsync(
     status: 'playing',
   };
 
-  if (isOnlineConfigured && supabase) {
-    const { data: curr } = await supabase
-      .from('online_matches')
-      .select('state')
-      .eq('id', room.id)
-      .maybeSingle();
-
-    const prevState =
-      curr?.state && typeof curr.state === 'object' ? (curr.state as Record<string, unknown>) : {};
-    const initial = cloneSnapshot(createInitialGameState());
-    const baseMs = room.minutes * 60 * 1000;
-
-    const { error } = await supabase
-      .from('online_matches')
-      .update({
-        red_player_id: room.hostSide === 'red' ? room.hostId : guest.id,
-        blue_player_id: room.hostSide === 'blue' ? room.hostId : guest.id,
-        state: {
-          ...prevState,
-          kind: 'room',
-          room: updated,
-          matchId: room.id,
-          snapshot: prevState.snapshot ?? initial,
-          clocksMs: prevState.clocksMs ?? { red: baseMs, blue: baseMs },
-          senderClientId: guest.id,
-        },
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', room.id);
-
-    if (error) {
-      return { ok: false, error: error.message };
-    }
-    return { ok: true, room: updated };
-  }
-
   const list = loadLocalOnlineRooms().map((r) => (r.id === room.id ? updated : r));
   saveLocalOnlineRooms(list);
   return { ok: true, room: updated };
@@ -184,6 +195,10 @@ export async function joinOnlineRoomAsync(
 export async function closeOnlineRoomAsync(room: OnlineRoom): Promise<void> {
   const updated: OnlineRoom = { ...room, status: 'finished' };
   if (isOnlineConfigured && supabase) {
+    if (room.status === 'waiting') {
+      await supabase.from('online_matches').delete().eq('id', room.id);
+      return;
+    }
     const { data: curr } = await supabase
       .from('online_matches')
       .select('state')

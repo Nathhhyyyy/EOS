@@ -555,7 +555,73 @@ export function chooseKristelPlan(
     }
   }
 
+  // Opening variety: when board is still fresh, diversify among top nearly-tied plans
+  const movedCount = pieces.filter((p) => p.hasMoved).length;
+  if (movedCount < 6 && orderedPlans.length > 1) {
+    const topSlice = orderedPlans.slice(0, Math.min(4, orderedPlans.length));
+    const pickIdx = Math.floor(Math.random() * topSlice.length);
+    return topSlice[pickIdx];
+  }
+
   return bestPlan;
+}
+
+/**
+ * Evaluates board advantage from Red's perspective using full EOS tactical heuristics
+ * (material, threats in capture range, Supremo safety, Solitude danger, and mobility).
+ */
+export function evaluateBoardAdvantage(
+  pieces: readonly Piece[],
+  sideToMove: Side
+): { redScore: number; redPct: number; label: string } {
+  const end = evaluateBoardEndCondition(pieces);
+  if (end) {
+    if (end.winner === 'red') return { redScore: 100, redPct: 97, label: 'Red Win' };
+    if (end.winner === 'blue') return { redScore: -100, redPct: 3, label: 'Blue Win' };
+    return { redScore: 0, redPct: 50, label: '0.0' };
+  }
+
+  // Run fast 1-ply check so hanging tactical captures on the next turn reflect immediately
+  const plans = generateTurnPlans(pieces, sideToMove).slice(0, 18);
+  let bestVal: number;
+  if (plans.length > 0) {
+    bestVal = sideToMove === 'red' ? -Infinity : Infinity;
+    for (const plan of plans) {
+      const out = simulatePlan(pieces, plan);
+      const v = out.winsImmediately
+        ? sideToMove === 'red'
+          ? 50000
+          : -50000
+        : evaluatePosition(out.pieces, 'red', opponentOf(sideToMove), 0);
+      if (sideToMove === 'red' ? v > bestVal : v < bestVal) {
+        bestVal = v;
+      }
+    }
+  } else {
+    bestVal = evaluatePosition(pieces, 'red', sideToMove, 0);
+  }
+
+  if (Math.abs(bestVal) >= 40000) {
+    const redAhead = bestVal > 0;
+    return {
+      redScore: redAhead ? 99 : -99,
+      redPct: redAhead ? 95 : 5,
+      label: redAhead ? 'Red +' : 'Blue +',
+    };
+  }
+
+  // Scale ~100 internal pts ≈ +1.0 pawn unit
+  const units = Number((bestVal / 110).toFixed(1));
+  const redPct = Math.round(50 + 44 * Math.tanh(bestVal / 520));
+  const clampedPct = Math.max(5, Math.min(95, redPct));
+  const label =
+    Math.abs(units) < 0.2
+      ? '0.0'
+      : units > 0
+        ? `+${units.toFixed(1)}`
+        : units.toFixed(1);
+
+  return { redScore: units, redPct: clampedPct, label };
 }
 
 /**

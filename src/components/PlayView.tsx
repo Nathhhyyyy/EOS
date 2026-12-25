@@ -2,27 +2,30 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeftRight,
   Bot,
-  ChevronLeft,
-  ChevronRight,
-  ChevronsLeft,
-  ChevronsRight,
+  Eye,
   Flag,
   Globe,
   Handshake,
   Lightbulb,
-  Play,
+  Maximize2,
+  Minimize2,
+  Palette,
   RotateCcw,
-  Sliders,
+  Sparkles,
   Tags,
   Trophy,
   Undo2,
   Users,
   Volume2,
   VolumeX,
+  Wifi,
+  WifiOff,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { BOT_ROSTER, BotId, chooseBotPlan, getBotById } from '../engine/bots';
+import { chooseBotPlanAsync, chooseHintPlanAsync } from '../engine/aiClient';
+import { BoardSkinId, getBoardSkin } from '../engine/boardThemes';
+import { BotId, getBotById } from '../engine/bots';
 import {
   buildOccupancyMap,
   canEndTurn,
@@ -31,13 +34,13 @@ import {
   createInitialGameState,
   DIAGONAL_DIRS,
   endCurrentTurn,
+  GameSnapshot,
   GameState,
   getActivePieceOptions,
   getStatusMessage,
   isValidSpot,
   keyOf,
   moveSelectedPiece,
-  MoveLogEntry,
   opponentOf,
   Piece,
   PIECE_DEFS,
@@ -49,61 +52,39 @@ import {
   SPOTS,
   undoTurns,
 } from '../engine/eos';
+import { evaluateBoardAdvantage, KristelLevel } from '../engine/kristel';
 import {
-  chooseKristelPlan,
-  KRISTEL_TIERS,
-  KristelLevel,
-} from '../engine/kristel';
-import { LiveMatchAction, publishMatchState, subscribeToMatch } from '../lib/realtimeMatch';
+  ActiveTournamentMatch,
+  OpponentMode,
+  SideChoice,
+  TIME_PRESETS,
+} from '../engine/matchTypes';
+import { useMatchClock } from '../hooks/useMatchClock';
+import {
+  ChatMessage,
+  hydrateMatchStateAsync,
+  LiveMatchAction,
+  publishMatchState,
+  subscribeToMatch,
+  subscribeToMatchPresence,
+} from '../lib/realtimeMatch';
 import {
   playCaptureSound,
   playDangerSound,
   playEndSound,
   playMoveSound,
+  playNotifyPing,
   playSelectSound,
 } from '../utils/sound';
 import { BotAvatar, UserAvatarBadge } from './BotAvatar';
 import { CaptureEffect, EosBoard, HintHighlight } from './EosBoard';
 import { PieceIcon, PieceStyle } from './PieceArt';
-import { MiniPieceToken, RulesPanel } from './RulesPanel';
+import { PlayViewDock } from './PlayViewDock';
+import { MiniPieceToken } from './RulesPanel';
 import { MatchRecord } from './StatsView';
 
-export type OpponentMode = 'bot' | 'local' | 'online';
-export type SideChoice = 'red' | 'blue' | 'random';
-
-export interface ActiveTournamentMatch {
-  tournamentId: string;
-  tournamentTitle: string;
-  round: number;
-  pairingId: string;
-  matchId: string;
-  opponentName: string;
-  opponentRating: number;
-  opponentBotId?: BotId;
-  humanSide: Side;
-  minutes: number;
-  increment: number;
-  isDirectOnlineRoom?: boolean;
-  redPlayerId?: string;
-  bluePlayerId?: string;
-}
-
-export interface TimeControlPreset {
-  id: string;
-  label: string;
-  sublabel: string;
-  minutes: number;
-  increment: number;
-}
-
-export const TIME_PRESETS: TimeControlPreset[] = [
-  { id: 'bullet', label: 'Bullet', sublabel: '1 min', minutes: 1, increment: 0 },
-  { id: 'blitz', label: 'Blitz', sublabel: '3 | 2', minutes: 3, increment: 2 },
-  { id: 'rapid', label: 'Rapid', sublabel: '10 min', minutes: 10, increment: 0 },
-  { id: 'standard', label: 'Standard', sublabel: '15 | 10', minutes: 15, increment: 10 },
-  { id: 'classical', label: 'Classical', sublabel: '30 min', minutes: 30, increment: 0 },
-  { id: 'custom', label: 'Custom', sublabel: '5 | 3', minutes: 5, increment: 3 },
-];
+export type { ActiveTournamentMatch, OpponentMode, SideChoice };
+export { TIME_PRESETS };
 
 interface PlayViewProps {
   playerId: string;
@@ -116,16 +97,28 @@ interface PlayViewProps {
   kristelLevel: KristelLevel;
   onChangeKristelLevel: (level: KristelLevel) => void;
   pieceStyle: PieceStyle;
+  boardSkin: BoardSkinId;
+  focusMode: boolean;
+  onToggleFocusMode: () => void;
+  onOpenBoardSkins: () => void;
   onChangePieceStyle: (style: PieceStyle) => void;
   initialMode: OpponentMode;
   quickLaunchConfig?: { presetId: string; untimed: boolean; seq: number } | null;
   activeTournamentMatch: ActiveTournamentMatch | null;
   onOpenOnlineLobby: () => void;
   onReturnToTournament: () => void;
+  onInspectPlayer: (name: string) => void;
+  onOpenReview: (title: string, snapshots: GameSnapshot[]) => void;
+  onRequestRematchRoom: (match: ActiveTournamentMatch) => Promise<string | null>;
+  onAcceptRematchRoom: (roomId: string) => void;
   onRecordResult: (
     record: Omit<MatchRecord, 'id' | 'dateIso'>,
     opponentRating: number,
-    tournamentMeta?: { tournamentId: string; pairingId: string; winnerSide: 'red' | 'blue' | 'draw' }
+    tournamentMeta?: {
+      tournamentId: string;
+      pairingId: string;
+      winnerSide: 'red' | 'blue' | 'draw';
+    }
   ) => void;
 }
 
@@ -134,32 +127,6 @@ function formatClock(ms: number): string {
   const mins = Math.floor(clamped / 60);
   const secs = clamped % 60;
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-}
-
-function groupMovesByTurn(moves: readonly MoveLogEntry[]) {
-  const chrono = [...moves].reverse();
-  const rows: { num: number; red: MoveLogEntry[]; blue: MoveLogEntry[] }[] = [];
-  const byNum = new Map<number, { num: number; red: MoveLogEntry[]; blue: MoveLogEntry[] }>();
-
-  for (const m of chrono) {
-    let row = byNum.get(m.moveNumber);
-    if (!row) {
-      row = { num: m.moveNumber, red: [], blue: [] };
-      byNum.set(m.moveNumber, row);
-      rows.push(row);
-    }
-    if (m.side === 'red') row.red.push(m);
-    else row.blue.push(m);
-  }
-  return rows.reverse();
-}
-
-function formatShortMove(m: MoveLogEntry): string {
-  const abbr = PIECE_DEFS[m.pieceType].code;
-  if (m.kind === 'capture') {
-    return `${abbr} ×${m.capturedCoord ?? ''}`;
-  }
-  return `${abbr} ${m.fromCoord}→${m.toCoord}${m.kind === 'advance' ? '~' : ''}`;
 }
 
 export const PlayView: React.FC<PlayViewProps> = ({
@@ -173,14 +140,24 @@ export const PlayView: React.FC<PlayViewProps> = ({
   kristelLevel,
   onChangeKristelLevel,
   pieceStyle,
+  boardSkin,
+  focusMode,
+  onToggleFocusMode,
+  onOpenBoardSkins,
   onChangePieceStyle,
   initialMode,
   quickLaunchConfig = null,
   activeTournamentMatch,
   onOpenOnlineLobby,
   onReturnToTournament,
+  onInspectPlayer,
+  onOpenReview,
+  onRequestRematchRoom,
+  onAcceptRematchRoom,
   onRecordResult,
 }) => {
+  const skin = useMemo(() => getBoardSkin(boardSkin), [boardSkin]);
+  const isSpectator = Boolean(activeTournamentMatch?.spectatorMode);
   const isOnlineHumanMatch = Boolean(
     activeTournamentMatch && !activeTournamentMatch.opponentBotId
   );
@@ -209,7 +186,9 @@ export const PlayView: React.FC<PlayViewProps> = ({
   const [hint, setHint] = useState<HintHighlight | null>(null);
   const [hintText, setHintText] = useState<string | null>(null);
   const [flipped, setFlipped] = useState<boolean>(
-    activeTournamentMatch ? activeTournamentMatch.humanSide === 'blue' : false
+    activeTournamentMatch && !activeTournamentMatch.spectatorMode
+      ? activeTournamentMatch.humanSide === 'blue'
+      : false
   );
   const [muted, setMuted] = useState<boolean>(false);
   const [untimed, setUntimed] = useState<boolean>(false);
@@ -226,65 +205,34 @@ export const PlayView: React.FC<PlayViewProps> = ({
   const [highlightType, setHighlightType] = useState<PieceType | null>(null);
   const [inspectedPiece, setInspectedPiece] = useState<Piece | null>(null);
 
-  const togglePieceLabels = useCallback(() => {
-    setShowPieceLabels((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem('eos_piece_labels', next ? '1' : '0');
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-  }, []);
-  const [clocksMs, setClocksMs] = useState<{ red: number; blue: number }>({
-    red: (activeTournamentMatch?.minutes ?? 10) * 60 * 1000,
-    blue: (activeTournamentMatch?.minutes ?? 10) * 60 * 1000,
-  });
-  const [activeTab, setActiveTab] = useState<'moves' | 'match' | 'rules'>('moves');
+  const [activeTab, setActiveTab] = useState<'moves' | 'chat' | 'match' | 'rules'>('moves');
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [pendingDrawOffer, setPendingDrawOffer] = useState<{ from: Side } | null>(null);
   const [pendingUndoRequest, setPendingUndoRequest] = useState<{ from: Side } | null>(null);
+  const [pendingRematch, setPendingRematch] = useState<{ from: Side } | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [confirmResign, setConfirmResign] = useState<boolean>(false);
   const [overlayDismissed, setOverlayDismissed] = useState<boolean>(false);
   const [isBotAnimating, setIsBotAnimating] = useState<boolean>(false);
   const [captureEffects, setCaptureEffects] = useState<CaptureEffect[]>([]);
   const [focusedSpotKey, setFocusedSpotKey] = useState<number | null>(null);
+
+  // Presence & 90s Abandonment Claim state
+  const [onlineUserIds, setOnlineUserIds] = useState<string[]>([]);
+  const [opponentSeenEver, setOpponentSeenEver] = useState<boolean>(false);
+  const [opponentAwaySec, setOpponentAwaySec] = useState<number>(0);
+
   const prevThreatenedRef = useRef<string>('');
   const noticeTimerRef = useRef<number | null>(null);
-
-  const showNotice = useCallback((msg: string) => {
-    setStatusNotice(msg);
-    if (noticeTimerRef.current !== null) {
-      window.clearTimeout(noticeTimerRef.current);
-    }
-    noticeTimerRef.current = window.setTimeout(() => {
-      setStatusNotice(null);
-      noticeTimerRef.current = null;
-    }, 4000);
-  }, []);
-
-  const triggerCaptureFx = useCallback(
-    (spotKey: number, points: number, side: Side) => {
-      const id = `fx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      setCaptureEffects((prev) => [...prev, { id, spotKey, points, side }]);
-      window.setTimeout(() => {
-        setCaptureEffects((prev) => prev.filter((item) => item.id !== id));
-      }, 900);
-    },
-    []
-  );
-
   const sessionRef = useRef<number>(1);
   const recordedSessionRef = useRef<number>(0);
   const botTimersRef = useRef<number[]>([]);
   const actionTimersRef = useRef<number[]>([]);
-  const lastTurnRef = useRef<Side>('red');
   const clientIdRef = useRef<string>(`${playerId}-${Math.random().toString(36).slice(2, 8)}`);
   const gameStateRef = useRef<GameState>(gameState);
   gameStateRef.current = gameState;
-  const clocksRef = useRef(clocksMs);
-  clocksRef.current = clocksMs;
+  const chatRef = useRef<ChatMessage[]>(chatMessages);
+  chatRef.current = chatMessages;
 
   const activeTimeSpec = useMemo(() => {
     if (activeTournamentMatch) {
@@ -303,14 +251,41 @@ export const PlayView: React.FC<PlayViewProps> = ({
     return { minutes: found.minutes, increment: found.increment };
   }, [activeTournamentMatch, presetId, customMin, customInc]);
 
+  const showNotice = useCallback((msg: string) => {
+    setStatusNotice(msg);
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = window.setTimeout(() => {
+      setStatusNotice(null);
+      noticeTimerRef.current = null;
+    }, 4500);
+  }, []);
+
+  const triggerCaptureFx = useCallback((spotKey: number, points: number, side: Side) => {
+    const id = `fx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setCaptureEffects((prev) => [...prev, { id, spotKey, points, side }]);
+    window.setTimeout(() => {
+      setCaptureEffects((prev) => prev.filter((item) => item.id !== id));
+    }, 900);
+  }, []);
+
+  const togglePieceLabels = useCallback(() => {
+    setShowPieceLabels((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('eos_piece_labels', next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
   const clearBotTimers = useCallback(() => {
-    for (const id of botTimersRef.current) {
-      window.clearTimeout(id);
-    }
+    for (const id of botTimersRef.current) window.clearTimeout(id);
     botTimersRef.current = [];
-    for (const id of actionTimersRef.current) {
-      window.clearTimeout(id);
-    }
+    for (const id of actionTimersRef.current) window.clearTimeout(id);
     actionTimersRef.current = [];
     setIsBotAnimating(false);
   }, []);
@@ -319,6 +294,90 @@ export const PlayView: React.FC<PlayViewProps> = ({
     setHint(null);
     setHintText(null);
   }, []);
+
+  const broadcastState = useCallback(
+    (
+      nextState: GameState,
+      clockData: {
+        clocksMs: { red: number; blue: number };
+        clocksAtTurnStart?: { red: number; blue: number };
+        turnStartedAt?: number | null;
+      },
+      action: LiveMatchAction = { type: 'sync' },
+      overrideChat?: ChatMessage[]
+    ) => {
+      if (!isOnlineHumanMatch || !activeTournamentMatch) return;
+      publishMatchState(
+        {
+          matchId: activeTournamentMatch.matchId,
+          snapshot: cloneSnapshot(nextState),
+          clocksMs: clockData.clocksMs,
+          clocksAtTurnStart: clockData.clocksAtTurnStart,
+          turnStartedAt: clockData.turnStartedAt,
+          chat: overrideChat ?? chatRef.current,
+          senderClientId: clientIdRef.current,
+          action,
+        },
+        {
+          tournamentId: activeTournamentMatch.isDirectOnlineRoom
+            ? null
+            : activeTournamentMatch.tournamentId,
+          redPlayerId: activeTournamentMatch.redPlayerId,
+          bluePlayerId: activeTournamentMatch.bluePlayerId,
+        }
+      ).catch(() => {});
+    },
+    [isOnlineHumanMatch, activeTournamentMatch]
+  );
+
+  const handleFlagged = useCallback(
+    (flaggedSide: Side, finalClocks: { red: number; blue: number }) => {
+      if (isSpectator) return;
+      const winner = opponentOf(flaggedSide);
+      setGameState((gs) => {
+        if (gs.result) return gs;
+        const timedOut: GameState = {
+          ...gs,
+          phase: 'IDLE',
+          selectedPieceId: null,
+          lockedPieceId: null,
+          result: {
+            winner,
+            reason: 'Time',
+            detail: `${flaggedSide === 'red' ? skin.firstSide.label : skin.secondSide.label} ran out of time.`,
+          },
+        };
+        if (mode === 'online') {
+          broadcastState(timedOut, {
+            clocksMs: finalClocks,
+            clocksAtTurnStart: finalClocks,
+            turnStartedAt: null,
+          });
+        }
+        return timedOut;
+      });
+    },
+    [isSpectator, skin.firstSide.label, skin.secondSide.label, mode, broadcastState]
+  );
+
+  const {
+    clocksMs,
+    clocksRef,
+    anchorRef,
+    resetClocks,
+    syncFromRemote,
+    computeTurnTransition,
+  } = useMatchClock({
+    active: gameStarted,
+    untimed,
+    hasStartedMoves: gameState.moves.length > 0,
+    hasResult: Boolean(gameState.result),
+    activeTurn: gameState.turn,
+    mode,
+    incrementSec: activeTimeSpec.increment,
+    initialMinutes: activeTimeSpec.minutes,
+    onFlagged: handleFlagged,
+  });
 
   const startNewGame = useCallback(
     (
@@ -343,22 +402,21 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
       setHumanSide(resolvedSide);
       setFlipped(
-        (nextMode === 'bot' || nextMode === 'online') && resolvedSide === 'blue'
+        !isSpectator && (nextMode === 'bot' || nextMode === 'online') && resolvedSide === 'blue'
       );
       setGameState(createInitialGameState());
       setHistoryViewIndex(null);
-      lastTurnRef.current = 'red';
       setPendingDrawOffer(null);
       setPendingUndoRequest(null);
+      setPendingRematch(null);
+      setChatMessages([]);
       setStatusNotice(null);
       setConfirmResign(false);
       setOverlayDismissed(false);
+      setOpponentSeenEver(false);
+      setOpponentAwaySec(0);
 
-      const mins = customMinutes ?? activeTimeSpec.minutes;
-      const baseMs = mins * 60 * 1000;
-      const nextClocks = { red: baseMs, blue: baseMs };
-      setClocksMs(nextClocks);
-      clocksRef.current = nextClocks;
+      resetClocks(customMinutes ?? activeTimeSpec.minutes);
 
       const isUntimed = Boolean(nextNoClock && !activeTournamentMatch);
       setUntimed(isUntimed);
@@ -370,9 +428,11 @@ export const PlayView: React.FC<PlayViewProps> = ({
       sideChoice,
       noClockPref,
       activeTournamentMatch,
+      isSpectator,
       activeTimeSpec.minutes,
       clearBotTimers,
       clearHint,
+      resetClocks,
     ]
   );
 
@@ -391,121 +451,227 @@ export const PlayView: React.FC<PlayViewProps> = ({
       startNewGame('bot', sideChoice, quickLaunchConfig.untimed, found.minutes);
     } else {
       setMode(initialMode);
-      startNewGame(
-        initialMode,
-        initialMode === 'local' ? 'red' : sideChoice,
-        noClockPref
-      );
+      startNewGame(initialMode, initialMode === 'local' ? 'red' : sideChoice, noClockPref);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTournamentMatch?.matchId, quickLaunchConfig?.seq, initialMode]);
 
   useEffect(() => clearBotTimers, [clearBotTimers]);
 
-  const broadcastState = useCallback(
-    (
-      nextState: GameState,
-      nextClocks = clocksRef.current,
-      action: LiveMatchAction = { type: 'sync' }
-    ) => {
-      if (!isOnlineHumanMatch || !activeTournamentMatch) return;
-      publishMatchState(
-        {
-          matchId: activeTournamentMatch.matchId,
-          snapshot: cloneSnapshot(nextState),
-          clocksMs: nextClocks,
-          senderClientId: clientIdRef.current,
-          action,
-        },
-        {
-          tournamentId: activeTournamentMatch.isDirectOnlineRoom
-            ? null
-            : activeTournamentMatch.tournamentId,
-          redPlayerId: activeTournamentMatch.redPlayerId,
-          bluePlayerId: activeTournamentMatch.bluePlayerId,
-        }
-      ).catch(() => {});
-    },
-    [isOnlineHumanMatch, activeTournamentMatch]
-  );
-
-  // Real-time 1v1 human online sync
+  // Real-time 1v1 human online sync + re-hydration on focus/reconnect
   useEffect(() => {
     if (!isOnlineHumanMatch || !activeTournamentMatch) return;
-    return subscribeToMatch(
-      activeTournamentMatch.matchId,
-      clientIdRef.current,
-      (payload) => {
-        setGameStarted(true);
 
-        if (payload.action?.type === 'draw_offer') {
-          setPendingDrawOffer({ from: payload.action.from });
-          showNotice(`${activeTournamentMatch.opponentName} offered a Draw.`);
-          return;
-        }
-        if (payload.action?.type === 'draw_response') {
-          setPendingDrawOffer(null);
-          if (payload.action.accepted) {
-            setClocksMs(payload.clocksMs);
-            setGameState((prev) => ({
-              ...payload.snapshot,
-              history: prev.history,
-            }));
-          } else {
-            showNotice(`${activeTournamentMatch.opponentName} declined your draw offer.`);
-          }
-          return;
-        }
-        if (payload.action?.type === 'undo_request') {
-          setPendingUndoRequest({ from: payload.action.from });
-          showNotice(`${activeTournamentMatch.opponentName} requested an Undo.`);
-          return;
-        }
-        if (payload.action?.type === 'undo_response') {
-          setPendingUndoRequest(null);
-          if (payload.action.accepted) {
-            clearHint();
-            setHistoryViewIndex(null);
-            setPendingDrawOffer(null);
-            lastTurnRef.current = payload.snapshot.turn;
-            setClocksMs(payload.clocksMs);
-            setGameState({
-              ...payload.snapshot,
-              history: payload.action.history ?? [],
-            });
-            showNotice(`${activeTournamentMatch.opponentName} accepted your Undo.`);
-          } else {
-            showNotice(`${activeTournamentMatch.opponentName} declined your undo request.`);
-          }
-          return;
-        }
+    const applyRemote = (payload: Parameters<typeof syncFromRemote>[0] & {
+      snapshot: GameSnapshot;
+      chat?: ChatMessage[];
+      action?: LiveMatchAction;
+    }) => {
+      setGameStarted(true);
+      if (payload.chat) setChatMessages(payload.chat);
 
-        setClocksMs(payload.clocksMs);
-        lastTurnRef.current = payload.snapshot.turn;
-        setGameState((prev) => {
-          const isNewRemoteAction =
-            payload.snapshot.moves.length > prev.moves.length;
-          if (isNewRemoteAction) {
-            setPendingDrawOffer(null);
-            setPendingUndoRequest(null);
-          }
-          const shouldPushHistory =
-            prev.phase === 'IDLE' && isNewRemoteAction;
-          return {
-            ...payload.snapshot,
-            history: shouldPushHistory
-              ? [...prev.history, cloneSnapshot(prev)]
-              : prev.history,
-          };
-        });
+      if (payload.action?.type === 'chat_message') {
+        if (document.hidden) playNotifyPing(muted);
+        return;
       }
-    );
-  }, [isOnlineHumanMatch, activeTournamentMatch, showNotice, clearHint]);
+      if (payload.action?.type === 'rematch_offer') {
+        setPendingRematch({ from: payload.action.from });
+        showNotice(`${activeTournamentMatch.opponentName} wants a Rematch!`);
+        return;
+      }
+      if (payload.action?.type === 'rematch_accept') {
+        onAcceptRematchRoom(payload.action.newRoomId);
+        return;
+      }
+      if (payload.action?.type === 'draw_offer') {
+        setPendingDrawOffer({ from: payload.action.from });
+        showNotice(`${activeTournamentMatch.opponentName} offered a Draw.`);
+        return;
+      }
+      if (payload.action?.type === 'draw_response') {
+        setPendingDrawOffer(null);
+        if (payload.action.accepted) {
+          syncFromRemote({
+            ...payload,
+            turn: payload.snapshot.turn,
+            movesCount: payload.snapshot.moves.length,
+          });
+          setGameState((prev) => ({
+            ...payload.snapshot,
+            history: prev.history,
+          }));
+        } else {
+          showNotice(`${activeTournamentMatch.opponentName} declined your draw offer.`);
+        }
+        return;
+      }
+      if (payload.action?.type === 'undo_request') {
+        setPendingUndoRequest({ from: payload.action.from });
+        showNotice(`${activeTournamentMatch.opponentName} requested an Undo.`);
+        return;
+      }
+      if (payload.action?.type === 'undo_response') {
+        setPendingUndoRequest(null);
+        if (payload.action.accepted) {
+          clearHint();
+          setHistoryViewIndex(null);
+          setPendingDrawOffer(null);
+          syncFromRemote({
+            ...payload,
+            turn: payload.snapshot.turn,
+            movesCount: payload.snapshot.moves.length,
+          });
+          setGameState({
+            ...payload.snapshot,
+            history: payload.action.history ?? [],
+          });
+          showNotice(`${activeTournamentMatch.opponentName} accepted your Undo.`);
+        } else {
+          showNotice(`${activeTournamentMatch.opponentName} declined your undo request.`);
+        }
+        return;
+      }
+
+      syncFromRemote({
+        clocksMs: payload.clocksMs,
+        clocksAtTurnStart: payload.clocksAtTurnStart,
+        turnStartedAt: payload.turnStartedAt,
+        turn: payload.snapshot.turn,
+        movesCount: payload.snapshot.moves.length,
+      });
+
+      setGameState((prev) => {
+        const isNewRemoteAction = payload.snapshot.moves.length > prev.moves.length;
+        if (isNewRemoteAction) {
+          setPendingDrawOffer(null);
+          setPendingUndoRequest(null);
+          if (document.hidden || payload.snapshot.turn === humanSide) {
+            playNotifyPing(muted);
+          }
+        }
+        const shouldPushHistory = prev.phase === 'IDLE' && isNewRemoteAction;
+        return {
+          ...payload.snapshot,
+          history: shouldPushHistory
+            ? [...prev.history, cloneSnapshot(prev)]
+            : prev.history,
+        };
+      });
+    };
+
+    const unsub = subscribeToMatch(activeTournamentMatch.matchId, clientIdRef.current, (payload) => {
+      applyRemote({
+        ...payload,
+        turn: payload.snapshot.turn,
+        movesCount: payload.snapshot.moves.length,
+      });
+    });
+
+    const rehydrate = () => {
+      hydrateMatchStateAsync(activeTournamentMatch.matchId)
+        .then((p) => {
+          if (p) {
+            applyRemote({
+              ...p,
+              turn: p.snapshot.turn,
+              movesCount: p.snapshot.moves.length,
+            });
+          }
+        })
+        .catch(() => {});
+    };
+
+    window.addEventListener('focus', rehydrate);
+    window.addEventListener('online', rehydrate);
+    return () => {
+      unsub();
+      window.removeEventListener('focus', rehydrate);
+      window.removeEventListener('online', rehydrate);
+    };
+  }, [
+    isOnlineHumanMatch,
+    activeTournamentMatch,
+    showNotice,
+    clearHint,
+    syncFromRemote,
+    muted,
+    humanSide,
+    onAcceptRematchRoom,
+  ]);
+
+  // Presence tracking + 90s Abandonment Claim timer
+  const expectedOpponentId = useMemo(() => {
+    if (!activeTournamentMatch || !isOnlineHumanMatch || isSpectator) return null;
+    if (activeTournamentMatch.opponentId) return activeTournamentMatch.opponentId;
+    return activeTournamentMatch.humanSide === 'red'
+      ? activeTournamentMatch.bluePlayerId ?? null
+      : activeTournamentMatch.redPlayerId ?? null;
+  }, [activeTournamentMatch, isOnlineHumanMatch, isSpectator]);
 
   useEffect(() => {
-    if (!gameState.result) return;
+    if (!isOnlineHumanMatch || !activeTournamentMatch) return;
+    return subscribeToMatchPresence(
+      activeTournamentMatch.matchId,
+      { userId: playerId, name: playerName },
+      (ids) => {
+        setOnlineUserIds(ids);
+        if (expectedOpponentId && ids.includes(expectedOpponentId)) {
+          setOpponentSeenEver(true);
+          setOpponentAwaySec(0);
+        }
+      }
+    );
+  }, [isOnlineHumanMatch, activeTournamentMatch, playerId, playerName, expectedOpponentId]);
+
+  const isOpponentOnline = Boolean(
+    expectedOpponentId && onlineUserIds.includes(expectedOpponentId)
+  );
+
+  useEffect(() => {
+    if (
+      !isOnlineHumanMatch ||
+      isSpectator ||
+      gameState.result ||
+      isOpponentOnline ||
+      (!opponentSeenEver && gameState.moves.length === 0)
+    ) {
+      setOpponentAwaySec(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setOpponentAwaySec((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isOnlineHumanMatch, isSpectator, gameState.result, gameState.moves.length, isOpponentOnline, opponentSeenEver]);
+
+  const handleClaimAbandonWin = () => {
+    if (opponentAwaySec < 90 || gameState.result || isSpectator) return;
+    const winner = humanSide;
+    const next: GameState = {
+      ...gameStateRef.current,
+      phase: 'IDLE',
+      selectedPieceId: null,
+      lockedPieceId: null,
+      result: {
+        winner,
+        reason: 'Resignation',
+        detail: `${activeTournamentMatch?.opponentName ?? 'Opponent'} disconnected for 90s (Abandonment).`,
+      },
+    };
+    setGameState(next);
+    broadcastState(next, {
+      clocksMs: clocksRef.current,
+      clocksAtTurnStart: clocksRef.current,
+      turnStartedAt: null,
+    });
+  };
+
+  // Record finished games (Online Ranked vs Bot Practice separated!)
+  useEffect(() => {
+    if (!gameState.result || isSpectator) return;
     if (recordedSessionRef.current === sessionRef.current) return;
     recordedSessionRef.current = sessionRef.current;
+
     const won =
       gameState.result.winner !== 'draw' &&
       (mode === 'local' || gameState.result.winner === humanSide);
@@ -536,6 +702,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
           reason: gameState.result.reason,
           movesCount: gameState.moves.length,
           playerSide: humanSide,
+          pgnMoves: gameState.moves.map((m) => m.text).reverse(),
+          reviewSnapshots: [...gameState.history, cloneSnapshot(gameState)],
         },
         oppRating,
         activeTournamentMatch && !activeTournamentMatch.isDirectOnlineRoom && activeTournamentMatch.pairingId
@@ -548,8 +716,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
       );
     }
   }, [
-    gameState.result,
-    gameState.moves.length,
+    gameState,
+    isSpectator,
     mode,
     humanSide,
     muted,
@@ -559,69 +727,6 @@ export const PlayView: React.FC<PlayViewProps> = ({
     activeTournamentMatch,
   ]);
 
-  useEffect(() => {
-    const prevTurn = lastTurnRef.current;
-    if (prevTurn !== gameState.turn) {
-      if (
-        mode !== 'online' &&
-        gameStarted &&
-        !untimed &&
-        !gameState.result &&
-        activeTimeSpec.increment > 0 &&
-        gameState.moves.length > 0
-      ) {
-        const incMs = activeTimeSpec.increment * 1000;
-        setClocksMs((prev) => ({
-          ...prev,
-          [prevTurn]: prev[prevTurn] + incMs,
-        }));
-      }
-      lastTurnRef.current = gameState.turn;
-    }
-  }, [mode, gameState.turn, gameState.moves.length, gameStarted, untimed, gameState.result, activeTimeSpec.increment]);
-
-  useEffect(() => {
-    // Clocks hold at full starting time until Move 1 is played
-    if (!gameStarted || untimed || gameState.result || gameState.moves.length === 0) return;
-    let lastTick = performance.now();
-
-    const interval = window.setInterval(() => {
-      const now = performance.now();
-      const delta = now - lastTick;
-      lastTick = now;
-
-      setClocksMs((prev) => {
-        const activeSide = gameState.turn;
-        const remaining = prev[activeSide] - delta;
-        if (remaining <= 0) {
-          const winner = opponentOf(activeSide);
-          setGameState((gs) => {
-            if (gs.result) return gs;
-            const timedOut: GameState = {
-              ...gs,
-              phase: 'IDLE',
-              selectedPieceId: null,
-              lockedPieceId: null,
-              result: {
-                winner,
-                reason: 'Time',
-                detail: `${activeSide === 'red' ? 'Red' : 'Blue'} ran out of time.`,
-              },
-            };
-            if (mode === 'online') {
-              broadcastState(timedOut, { ...prev, [activeSide]: 0 });
-            }
-            return timedOut;
-          });
-          return { ...prev, [activeSide]: 0 };
-        }
-        return { ...prev, [activeSide]: remaining };
-      });
-    }, 100);
-
-    return () => window.clearInterval(interval);
-  }, [gameStarted, untimed, gameState.result, gameState.turn, gameState.moves.length, mode, broadcastState]);
-
   const botSide: Side | null = mode === 'bot' ? opponentOf(humanSide) : null;
   const isBotTurn =
     mode === 'bot' &&
@@ -630,8 +735,12 @@ export const PlayView: React.FC<PlayViewProps> = ({
     !gameState.result &&
     gameStarted;
   const isWaitingForRemote =
-    mode === 'online' && gameState.turn !== humanSide && !gameState.result && gameStarted;
+    mode === 'online' &&
+    (isSpectator || gameState.turn !== humanSide) &&
+    !gameState.result &&
+    gameStarted;
 
+  // Off-main-thread Web Worker AI Turn Execution
   useEffect(() => {
     if (!isBotTurn || !botSide || isBotAnimating) return;
 
@@ -642,75 +751,91 @@ export const PlayView: React.FC<PlayViewProps> = ({
     const thinkTimer = window.setTimeout(() => {
       if (sessionRef.current !== currentSession) return;
 
-      const plan = chooseBotPlan(
-        gameState.pieces,
+      chooseBotPlanAsync(
+        gameStateRef.current.pieces,
         botSide,
         activeBot.id,
         activeBot.id === 'kristel' ? kristelLevel : undefined
-      );
-      if (!plan) {
-        setIsBotAnimating(false);
-        return;
-      }
-
-      const steps: (() => void)[] = [];
-      steps.push(() => {
-        setGameState((prev) => selectPiece(prev, plan.pieceId));
-      });
-
-      for (const preId of plan.preCaptureIds) {
-        steps.push(() => {
-          playCaptureSound(muted);
-          setGameState((prev) => {
-            const tgt = prev.pieces.find((p) => p.id === preId);
-            if (tgt) triggerCaptureFx(tgt.spotKey, PIECE_DEFS[tgt.type].points, botSide);
-            return captureTargetPiece(prev, preId);
-          });
-        });
-      }
-
-      if (plan.moveToKey !== null) {
-        const destKey = plan.moveToKey;
-        steps.push(() => {
-          playMoveSound(muted, plan.moveKind === 'advance');
-          setGameState((prev) => moveSelectedPiece(prev, destKey));
-        });
-      }
-
-      for (const postId of plan.postCaptureIds) {
-        steps.push(() => {
-          playCaptureSound(muted);
-          setGameState((prev) => {
-            const tgt = prev.pieces.find((p) => p.id === postId);
-            if (tgt) triggerCaptureFx(tgt.spotKey, PIECE_DEFS[tgt.type].points, botSide);
-            return captureTargetPiece(prev, postId);
-          });
-        });
-      }
-
-      steps.push(() => {
-        setGameState((prev) => {
-          if (prev.turn === botSide && !prev.result) {
-            return endCurrentTurn(prev);
-          }
-          return prev;
-        });
-        setIsBotAnimating(false);
-      });
-
-      let delay = 0;
-      for (const fn of steps) {
-        const tid = window.setTimeout(() => {
+      )
+        .then((plan) => {
           if (sessionRef.current !== currentSession) return;
-          fn();
-        }, delay);
-        botTimersRef.current.push(tid);
-        delay += 220;
-      }
-    }, 240);
+          if (!plan) {
+            setIsBotAnimating(false);
+            return;
+          }
+
+          const steps: (() => void)[] = [];
+          steps.push(() => {
+            setGameState((prev) => selectPiece(prev, plan.pieceId));
+          });
+
+          for (const preId of plan.preCaptureIds) {
+            steps.push(() => {
+              playCaptureSound(muted);
+              setGameState((prev) => {
+                const tgt = prev.pieces.find((p) => p.id === preId);
+                if (tgt) triggerCaptureFx(tgt.spotKey, PIECE_DEFS[tgt.type].points, botSide);
+                return captureTargetPiece(prev, preId);
+              });
+            });
+          }
+
+          if (plan.moveToKey !== null) {
+            const destKey = plan.moveToKey;
+            steps.push(() => {
+              playMoveSound(muted, plan.moveKind === 'advance');
+              setGameState((prev) => moveSelectedPiece(prev, destKey));
+            });
+          }
+
+          for (const postId of plan.postCaptureIds) {
+            steps.push(() => {
+              playCaptureSound(muted);
+              setGameState((prev) => {
+                const tgt = prev.pieces.find((p) => p.id === postId);
+                if (tgt) triggerCaptureFx(tgt.spotKey, PIECE_DEFS[tgt.type].points, botSide);
+                return captureTargetPiece(prev, postId);
+              });
+            });
+          }
+
+          steps.push(() => {
+            setGameState((prev) => {
+              if (prev.turn === botSide && !prev.result) {
+                return endCurrentTurn(prev);
+              }
+              return prev;
+            });
+            setIsBotAnimating(false);
+          });
+
+          let delay = 0;
+          for (const fn of steps) {
+            const tid = window.setTimeout(() => {
+              if (sessionRef.current !== currentSession) return;
+              fn();
+            }, delay);
+            botTimersRef.current.push(tid);
+            delay += 220;
+          }
+        })
+        .catch(() => {
+          setIsBotAnimating(false);
+        });
+    }, 180);
 
     botTimersRef.current.push(thinkTimer);
-  }, [isBotTurn, botSide, isBotAnimating, gameState.pieces, activeBot, kristelLevel, muted, clearHint]);
+  }, [
+    isBotTurn,
+    botSide,
+    isBotAnimating,
+    gameState.pieces.length,
+    activeBot.id,
+    kristelLevel,
+    muted,
+    clearHint,
+    triggerCaptureFx,
+  ]);
 
   const isReviewingHistory =
     historyViewIndex !== null && historyViewIndex < gameState.history.length;
@@ -719,7 +844,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
     : gameState;
 
   const activeOptions = useMemo(() => {
-    if (isReviewingHistory) {
+    if (isReviewingHistory || isSpectator) {
       return {
         activePiece: null,
         attackKeys: new Set<number>(),
@@ -728,28 +853,22 @@ export const PlayView: React.FC<PlayViewProps> = ({
       };
     }
     return getActivePieceOptions(gameState);
-  }, [gameState, isReviewingHistory]);
+  }, [gameState, isReviewingHistory, isSpectator]);
 
   const boardInteractive =
+    !isSpectator &&
     gameStarted &&
     !gameState.result &&
     !isBotTurn &&
     !isBotAnimating &&
     !isWaitingForRemote &&
     !isReviewingHistory;
-  const moveRows = useMemo(() => groupMovesByTurn(gameState.moves), [gameState.moves]);
 
-  const materialEval = useMemo(() => {
-    let redMat = 0;
-    let blueMat = 0;
-    for (const p of displayedSnapshot.pieces) {
-      if (p.type === 'SU') continue;
-      if (p.side === 'red') redMat += PIECE_DEFS[p.type].points;
-      else blueMat += PIECE_DEFS[p.type].points;
-    }
-    const diff = redMat - blueMat;
-    return Math.max(12, Math.min(88, 50 + diff * 2.5));
-  }, [displayedSnapshot.pieces]);
+  // Accurate tactical evaluation bar (material + threats + Supremo danger + mobility)
+  const tacticalEval = useMemo(
+    () => evaluateBoardAdvantage(displayedSnapshot.pieces, displayedSnapshot.turn),
+    [displayedSnapshot.pieces, displayedSnapshot.turn]
+  );
 
   const threatenedSupremoIds = useMemo(() => {
     const ids = new Set<string>();
@@ -789,7 +908,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
       sig !== prevThreatenedRef.current &&
       gameStarted &&
       !gameState.result &&
-      !isReviewingHistory
+      !isReviewingHistory &&
+      !isSpectator
     ) {
       const mySu = gameState.pieces.find(
         (p) => p.side === humanSide && p.type === 'SU'
@@ -806,6 +926,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
     gameState.pieces,
     humanSide,
     isReviewingHistory,
+    isSpectator,
     muted,
   ]);
 
@@ -828,26 +949,11 @@ export const PlayView: React.FC<PlayViewProps> = ({
       setPendingDrawOffer(null);
       setPendingUndoRequest(null);
       if (mode === 'online') {
-        let nextClocks = clocksRef.current;
-        if (
-          prev.turn !== next.turn &&
-          !untimed &&
-          !next.result &&
-          activeTimeSpec.increment > 0
-        ) {
-          const incMs = activeTimeSpec.increment * 1000;
-          nextClocks = {
-            ...nextClocks,
-            [prev.turn]: nextClocks[prev.turn] + incMs,
-          };
-          setClocksMs(nextClocks);
-          clocksRef.current = nextClocks;
-        }
-        lastTurnRef.current = next.turn;
-        broadcastState(next, nextClocks, { type: 'sync' });
+        const clockData = computeTurnTransition(prev, next);
+        broadcastState(next, clockData, { type: 'sync' });
       }
     },
-    [mode, untimed, activeTimeSpec.increment, broadcastState]
+    [mode, computeTurnTransition, broadcastState]
   );
 
   const handleMoveToSpot = useCallback(
@@ -916,7 +1022,6 @@ export const PlayView: React.FC<PlayViewProps> = ({
       const steps = computeUndoSteps(prev, requester);
       if (steps <= 0) return null;
       const rewound = undoTurns(prev, steps);
-      lastTurnRef.current = rewound.turn;
       setGameState(rewound);
       return rewound;
     },
@@ -924,6 +1029,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
   );
 
   const handleUndo = useCallback(() => {
+    if (isSpectator) return;
     const gs = gameStateRef.current;
     if (isBotAnimating || gs.history.length === 0 || gs.result || pendingUndoRequest) return;
 
@@ -932,9 +1038,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
       showNotice(`Asking ${activeBot.name} to accept Undo…`);
       const tid = window.setTimeout(() => {
         const rewound = applyUndoRewind(humanSide);
-        if (rewound) {
-          showNotice(`${activeBot.name} agreed to Undo.`);
-        }
+        if (rewound) showNotice(`${activeBot.name} agreed to Undo.`);
       }, 260);
       actionTimersRef.current.push(tid);
       return;
@@ -946,11 +1050,19 @@ export const PlayView: React.FC<PlayViewProps> = ({
       return;
     }
 
-    // mode === 'online'
     setPendingUndoRequest({ from: humanSide });
-    broadcastState(gs, clocksRef.current, { type: 'undo_request', from: humanSide });
+    broadcastState(
+      gs,
+      {
+        clocksMs: clocksRef.current,
+        clocksAtTurnStart: anchorRef.current.clocksAtTurnStart,
+        turnStartedAt: anchorRef.current.turnStartedAt,
+      },
+      { type: 'undo_request', from: humanSide }
+    );
     showNotice(`Undo request sent to ${activeTournamentMatch?.opponentName ?? 'opponent'}.`);
   }, [
+    isSpectator,
     isBotAnimating,
     pendingUndoRequest,
     mode,
@@ -959,6 +1071,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
     activeTournamentMatch?.opponentName,
     applyUndoRewind,
     broadcastState,
+    clocksRef,
+    anchorRef,
     showNotice,
   ]);
 
@@ -970,11 +1084,15 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
       if (!accepted) {
         if (mode === 'online') {
-          broadcastState(gameStateRef.current, clocksRef.current, {
-            type: 'undo_response',
-            from: humanSide,
-            accepted: false,
-          });
+          broadcastState(
+            gameStateRef.current,
+            {
+              clocksMs: clocksRef.current,
+              clocksAtTurnStart: anchorRef.current.clocksAtTurnStart,
+              turnStartedAt: anchorRef.current.turnStartedAt,
+            },
+            { type: 'undo_response', from: humanSide, accepted: false }
+          );
         }
         showNotice('Undo request declined.');
         return;
@@ -982,16 +1100,25 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
       const rewound = applyUndoRewind(req.from);
       if (rewound && mode === 'online') {
-        broadcastState(rewound, clocksRef.current, {
-          type: 'undo_response',
-          from: humanSide,
-          accepted: true,
-          history: rewound.history,
-        });
+        const now = rewound.moves.length > 0 && !untimed ? Date.now() : null;
+        broadcastState(
+          rewound,
+          {
+            clocksMs: clocksRef.current,
+            clocksAtTurnStart: clocksRef.current,
+            turnStartedAt: now,
+          },
+          {
+            type: 'undo_response',
+            from: humanSide,
+            accepted: true,
+            history: rewound.history,
+          }
+        );
       }
       showNotice('Undo agreed.');
     },
-    [pendingUndoRequest, mode, humanSide, applyUndoRewind, broadcastState, showNotice]
+    [pendingUndoRequest, mode, humanSide, untimed, applyUndoRewind, broadcastState, clocksRef, anchorRef, showNotice]
   );
 
   const handleCoachHint = useCallback(() => {
@@ -1000,30 +1127,33 @@ export const PlayView: React.FC<PlayViewProps> = ({
       clearHint();
       return;
     }
-    const plan = chooseKristelPlan(gameState.pieces, gameState.turn, 4);
-    if (!plan) return;
-    const piece = gameState.pieces.find((p) => p.id === plan.pieceId);
-    if (!piece) return;
+    chooseHintPlanAsync(gameState.pieces, gameState.turn, 4)
+      .then((plan) => {
+        if (!plan) return;
+        const piece = gameStateRef.current.pieces.find((p) => p.id === plan.pieceId);
+        if (!piece) return;
 
-    const fromSpot = SPOT_BY_KEY.get(piece.spotKey)!;
-    const destSpot = plan.moveToKey !== null ? SPOT_BY_KEY.get(plan.moveToKey) : null;
-    const def = PIECE_DEFS[piece.type];
+        const fromSpot = SPOT_BY_KEY.get(piece.spotKey)!;
+        const destSpot = plan.moveToKey !== null ? SPOT_BY_KEY.get(plan.moveToKey) : null;
+        const def = PIECE_DEFS[piece.type];
 
-    setHint({
-      pieceId: plan.pieceId,
-      destKey: plan.moveToKey,
-      targetIds: [...plan.preCaptureIds, ...plan.postCaptureIds],
-    });
-    setGameState((prev) => selectPiece(prev, plan.pieceId));
-
-    if (destSpot) {
-      setHintText(`Hint: ${def.name} ${fromSpot.coord}→${destSpot.coord}`);
-    } else {
-      setHintText(`Hint: Capture with ${def.name} (${fromSpot.coord})`);
-    }
-  }, [boardInteractive, gameState, activeTournamentMatch, hint, clearHint]);
+        setHint({
+          pieceId: plan.pieceId,
+          destKey: plan.moveToKey,
+          targetIds: [...plan.preCaptureIds, ...plan.postCaptureIds],
+        });
+        setGameState((prev) => selectPiece(prev, plan.pieceId));
+        setHintText(
+          destSpot
+            ? `Hint: ${def.name} ${fromSpot.coord}→${destSpot.coord}`
+            : `Hint: Capture with ${def.name} (${fromSpot.coord})`
+        );
+      })
+      .catch(() => {});
+  }, [boardInteractive, gameState.phase, gameState.pieces, gameState.turn, activeTournamentMatch, hint, clearHint]);
 
   const handleDeclareDraw = () => {
+    if (isSpectator) return;
     const gs = gameStateRef.current;
     if (gs.result || !gameStarted) return;
 
@@ -1080,9 +1210,16 @@ export const PlayView: React.FC<PlayViewProps> = ({
       return;
     }
 
-    // mode === 'online'
     setPendingDrawOffer({ from: humanSide });
-    broadcastState(gs, clocksRef.current, { type: 'draw_offer', from: humanSide });
+    broadcastState(
+      gs,
+      {
+        clocksMs: clocksRef.current,
+        clocksAtTurnStart: anchorRef.current.clocksAtTurnStart,
+        turnStartedAt: anchorRef.current.turnStartedAt,
+      },
+      { type: 'draw_offer', from: humanSide }
+    );
     showNotice(`Draw offer sent to ${activeTournamentMatch?.opponentName ?? 'opponent'}.`);
   };
 
@@ -1091,11 +1228,15 @@ export const PlayView: React.FC<PlayViewProps> = ({
       setPendingDrawOffer(null);
       if (!accepted) {
         if (mode === 'online') {
-          broadcastState(gameStateRef.current, clocksRef.current, {
-            type: 'draw_response',
-            from: humanSide,
-            accepted: false,
-          });
+          broadcastState(
+            gameStateRef.current,
+            {
+              clocksMs: clocksRef.current,
+              clocksAtTurnStart: anchorRef.current.clocksAtTurnStart,
+              turnStartedAt: anchorRef.current.turnStartedAt,
+            },
+            { type: 'draw_response', from: humanSide, accepted: false }
+          );
         }
         showNotice('Draw offer declined.');
         return;
@@ -1117,18 +1258,22 @@ export const PlayView: React.FC<PlayViewProps> = ({
       };
       setGameState(next);
       if (mode === 'online') {
-        broadcastState(next, clocksRef.current, {
-          type: 'draw_response',
-          from: humanSide,
-          accepted: true,
-        });
+        broadcastState(
+          next,
+          {
+            clocksMs: clocksRef.current,
+            clocksAtTurnStart: clocksRef.current,
+            turnStartedAt: null,
+          },
+          { type: 'draw_response', from: humanSide, accepted: true }
+        );
       }
     },
-    [mode, humanSide, broadcastState, showNotice, clearBotTimers, clearHint]
+    [mode, humanSide, broadcastState, clocksRef, anchorRef, showNotice, clearBotTimers, clearHint]
   );
 
   const handleResign = () => {
-    if (gameState.result || !gameStarted) return;
+    if (isSpectator || gameState.result || !gameStarted) return;
     if (!confirmResign) {
       setConfirmResign(true);
       window.setTimeout(() => setConfirmResign(false), 4000);
@@ -1150,13 +1295,63 @@ export const PlayView: React.FC<PlayViewProps> = ({
       result: {
         winner,
         reason: 'Resignation',
-        detail: `${losingSide === 'red' ? 'Red' : 'Blue'} resigned.`,
+        detail: `${losingSide === 'red' ? skin.firstSide.label : skin.secondSide.label} resigned.`,
       },
     };
     setGameState(next);
     if (mode === 'online') {
-      broadcastState(next, clocksRef.current, { type: 'sync' });
+      broadcastState(next, {
+        clocksMs: clocksRef.current,
+        clocksAtTurnStart: clocksRef.current,
+        turnStartedAt: null,
+      });
     }
+  };
+
+  const handleSendMatchChat = (text: string) => {
+    if (!isOnlineHumanMatch || !activeTournamentMatch || isSpectator) return;
+    const msg: ChatMessage = {
+      id: `mc-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      senderId: playerId,
+      senderName: playerName,
+      side: humanSide,
+      text,
+      createdAt: new Date().toISOString(),
+    };
+    const nextChat = [...chatRef.current, msg].slice(-60);
+    setChatMessages(nextChat);
+    broadcastState(
+      gameStateRef.current,
+      {
+        clocksMs: clocksRef.current,
+        clocksAtTurnStart: anchorRef.current.clocksAtTurnStart,
+        turnStartedAt: anchorRef.current.turnStartedAt,
+      },
+      { type: 'chat_message', message: msg },
+      nextChat
+    );
+  };
+
+  const handleOfferRematch = async () => {
+    if (!activeTournamentMatch?.isDirectOnlineRoom || isSpectator) return;
+    if (pendingRematch && pendingRematch.from !== humanSide) {
+      const newId = await onRequestRematchRoom(activeTournamentMatch);
+      if (newId) {
+        broadcastState(
+          gameStateRef.current,
+          { clocksMs: clocksRef.current },
+          { type: 'rematch_accept', newRoomId: newId }
+        );
+      }
+      return;
+    }
+    setPendingRematch({ from: humanSide });
+    broadcastState(
+      gameStateRef.current,
+      { clocksMs: clocksRef.current },
+      { type: 'rematch_offer', from: humanSide }
+    );
+    showNotice(`Rematch offer sent to ${activeTournamentMatch.opponentName}.`);
   };
 
   useEffect(() => {
@@ -1207,7 +1402,6 @@ export const PlayView: React.FC<PlayViewProps> = ({
         else if (e.key === 'ArrowUp') dr = 1 * dirFlip;
         else if (e.key === 'ArrowDown') dr = -1 * dirFlip;
 
-        // Find nearest valid parity spot in the chosen direction
         const candidates = SPOTS.filter((s) => {
           if (dc !== 0) return (s.col - curSpot.col) * dc > 0;
           return (s.row - curSpot.row) * dr > 0;
@@ -1268,7 +1462,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
   const renderHudBar = (side: Side) => {
     const isRed = side === 'red';
     const isBot = mode === 'bot' && side === botSide;
-    const isRemoteOpp = mode === 'online' && side !== humanSide;
+    const isRemoteOpp = mode === 'online' && !isSpectator && side !== humanSide;
     const isTurn = !gameState.result && gameStarted && gameState.turn === side && !isReviewingHistory;
     const captured = isRed ? displayedSnapshot.capturedByRed : displayedSnapshot.capturedByBlue;
     const myScore = isRed ? displayedSnapshot.scores.red : displayedSnapshot.scores.blue;
@@ -1277,25 +1471,33 @@ export const PlayView: React.FC<PlayViewProps> = ({
     const clockMs = clocksMs[side];
     const lowClock = !untimed && clockMs < 20000;
 
-    const displayName = isBot
-      ? activeBot.name
-      : isRemoteOpp
-        ? activeTournamentMatch?.opponentName ?? 'Opponent'
-        : mode === 'local'
-          ? isRed
-            ? 'Player 1'
-            : 'Player 2'
-          : playerName;
+    const displayName = isSpectator
+      ? isRed
+        ? activeTournamentMatch?.spectatorRedName ?? 'Red Player'
+        : activeTournamentMatch?.spectatorBlueName ?? 'Blue Player'
+      : isBot
+        ? activeBot.name
+        : isRemoteOpp
+          ? activeTournamentMatch?.opponentName ?? 'Opponent'
+          : mode === 'local'
+            ? isRed
+              ? `Player 1 (${skin.firstSide.label})`
+              : `Player 2 (${skin.secondSide.label})`
+            : playerName;
 
-    const ratingBadge = isBot
-      ? `${activeBot.rating}`
-      : isRemoteOpp
-        ? `${activeTournamentMatch?.opponentRating ?? 1200}`
-        : mode === 'local'
-          ? ''
-          : isGuest
-            ? 'Guest'
-            : `${playerRating}`;
+    const ratingBadge = isSpectator
+      ? ''
+      : isBot
+        ? `${activeBot.rating}`
+        : isRemoteOpp
+          ? `${activeTournamentMatch?.opponentRating ?? 1200}`
+          : mode === 'local'
+            ? ''
+            : isGuest
+              ? 'Guest'
+              : `${playerRating}`;
+
+    const canInspect = !isBot && mode !== 'local';
 
     return (
       <div
@@ -1304,48 +1506,78 @@ export const PlayView: React.FC<PlayViewProps> = ({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: '10px',
+          gap: '8px',
           padding: '8px 12px',
           borderRadius: '12px',
           border: isTurn ? '1.5px solid var(--gold)' : '1px solid var(--border)',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '9px', minWidth: 0, flex: 1 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
           {isBot ? (
-            <BotAvatar botId={activeBot.id} size={32} />
+            <BotAvatar botId={activeBot.id} size={30} />
           ) : (
             <UserAvatarBadge
               name={displayName}
               avatarId={isRemoteOpp ? 2 : avatarId}
               isGuest={mode === 'local' ? true : isGuest && !isRemoteOpp}
-              size={32}
+              size={30}
             />
           )}
 
           <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-              <span style={{ fontWeight: 700, fontSize: '0.9rem' }}>{displayName}</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => canInspect && onInspectPlayer(displayName)}
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  padding: 0,
+                  color: 'inherit',
+                  fontWeight: 700,
+                  fontSize: '0.88rem',
+                  cursor: canInspect ? 'pointer' : 'default',
+                }}
+              >
+                {displayName}
+              </button>
               {ratingBadge && (
-                <span className="mono" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                <span className="mono" style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
                   ({ratingBadge})
                 </span>
               )}
+              {isRemoteOpp && isOnlineHumanMatch && (
+                <span
+                  className="mono"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '3px',
+                    fontSize: '0.66rem',
+                    color: isOpponentOnline ? 'var(--emerald-bright)' : '#fca5a5',
+                  }}
+                >
+                  {isOpponentOnline ? <Wifi size={10} /> : <WifiOff size={10} />}
+                  {isOpponentOnline ? 'Online' : opponentAwaySec > 0 ? `Away ${opponentAwaySec}s` : 'Connecting'}
+                </span>
+              )}
               {delta > 0 && (
-                <span className="mono" style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--emerald-bright)' }}>
+                <span className="mono" style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--emerald-bright)' }}>
                   +{delta}
                 </span>
               )}
             </div>
 
             {captured.length > 0 && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '2px', marginTop: '2px', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '1px', marginTop: '2px', overflowX: 'auto' }}>
                 {captured.map((ct, idx) => (
                   <MiniPieceToken
                     key={idx}
                     type={ct}
                     side={isRed ? 'blue' : 'red'}
                     pieceStyle={pieceStyle}
-                    size={16}
+                    boardSkin={boardSkin}
+                    size={15}
                   />
                 ))}
               </div>
@@ -1357,11 +1589,11 @@ export const PlayView: React.FC<PlayViewProps> = ({
           <div
             className="mono"
             style={{
-              padding: '5px 11px',
+              padding: '4px 10px',
               borderRadius: '8px',
               background: 'var(--bg-elev)',
               border: isTurn ? '1px solid var(--gold)' : '1px solid var(--border)',
-              fontSize: '1.02rem',
+              fontSize: '0.96rem',
               fontWeight: 800,
               color: isTurn ? (lowClock ? '#fca5a5' : 'var(--text)') : 'var(--text-muted)',
               flexShrink: 0,
@@ -1378,25 +1610,29 @@ export const PlayView: React.FC<PlayViewProps> = ({
     ? `Viewing move ${historyViewIndex! + 1} of ${gameState.history.length}`
     : statusNotice
       ? statusNotice
-      : gameState.moves.length === 0 && !gameState.result
-        ? mode === 'online'
-          ? humanSide === 'red'
-            ? 'Match ready · Make your opening move (Red).'
-            : `Match ready · Waiting for ${activeTournamentMatch?.opponentName ?? 'Red'} to open…`
-          : mode === 'bot' && humanSide === 'blue'
-            ? `Match ready · ${activeBot.name} opens as Red…`
-            : 'Match ready · Red makes the opening move (clock starts on Move 1).'
-        : isWaitingForRemote
-          ? `Waiting for ${activeTournamentMatch?.opponentName ?? 'opponent'}…`
-          : hintText ?? getStatusMessage(gameState, isBotTurn || isBotAnimating, activeBot.name);
+      : isSpectator
+        ? `Spectating Live Match · ${gameState.turn === 'red' ? skin.firstSide.label : skin.secondSide.label} to move`
+        : gameState.moves.length === 0 && !gameState.result
+          ? mode === 'online'
+            ? humanSide === 'red'
+              ? `Match ready · Open as ${skin.firstSide.label} (1st move).`
+              : `Match ready · Waiting for ${activeTournamentMatch?.opponentName ?? skin.firstSide.label}…`
+            : mode === 'bot' && humanSide === 'blue'
+              ? `Match ready · ${activeBot.name} opens first…`
+              : `Match ready · ${skin.firstSide.label} opens (clock starts on Move 1).`
+          : isWaitingForRemote
+            ? `Waiting for ${activeTournamentMatch?.opponentName ?? 'opponent'}…`
+            : hintText ?? getStatusMessage(gameState, isBotTurn || isBotAnimating, activeBot.name);
 
   const canRespondDraw =
     Boolean(pendingDrawOffer) &&
+    !isSpectator &&
     !gameState.result &&
     (mode === 'local' || (mode === 'online' && pendingDrawOffer?.from !== humanSide));
 
   const canRespondUndo =
     Boolean(pendingUndoRequest) &&
+    !isSpectator &&
     !gameState.result &&
     (mode === 'local' || (mode === 'online' && pendingUndoRequest?.from !== humanSide));
 
@@ -1419,10 +1655,9 @@ export const PlayView: React.FC<PlayViewProps> = ({
       <span>
         <strong>
           {mode === 'local'
-            ? `${pendingDrawOffer!.from === 'red' ? 'Red' : 'Blue'} offers Draw`
+            ? `${pendingDrawOffer!.from === 'red' ? skin.firstSide.label : skin.secondSide.label} offers Draw`
             : `${activeTournamentMatch?.opponentName ?? 'Opponent'} offers a Draw`}
         </strong>
-        {mode === 'local' && ` · ${opponentOf(pendingDrawOffer!.from) === 'red' ? 'Red' : 'Blue'} to agree`}
       </span>
       <div style={{ display: 'flex', gap: '6px' }}>
         <button
@@ -1467,10 +1702,9 @@ export const PlayView: React.FC<PlayViewProps> = ({
       <span>
         <strong>
           {mode === 'local'
-            ? `${pendingUndoRequest!.from === 'red' ? 'Red' : 'Blue'} requests Undo`
+            ? `${pendingUndoRequest!.from === 'red' ? skin.firstSide.label : skin.secondSide.label} requests Undo`
             : `${activeTournamentMatch?.opponentName ?? 'Opponent'} requests Undo`}
         </strong>
-        {mode === 'local' && ` · ${opponentOf(pendingUndoRequest!.from) === 'red' ? 'Red' : 'Blue'} to agree`}
       </span>
       <div style={{ display: 'flex', gap: '6px' }}>
         <button
@@ -1531,6 +1765,13 @@ export const PlayView: React.FC<PlayViewProps> = ({
     return null;
   }, [focusedPiece, highlightType, gameState.turn]);
 
+  const winnerLabel =
+    gameState.result?.winner === 'draw'
+      ? 'Draw'
+      : gameState.result?.winner === 'red'
+        ? `${skin.firstSide.label} wins!`
+        : `${skin.secondSide.label} wins!`;
+
   return (
     <div className="eos-play-shell">
       {activeTournamentMatch && (
@@ -1538,28 +1779,48 @@ export const PlayView: React.FC<PlayViewProps> = ({
           className="eos-glass"
           style={{
             borderRadius: '12px',
-            padding: '8px 14px',
-            marginBottom: '10px',
+            padding: '7px 12px',
+            marginBottom: '8px',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: '10px',
+            gap: '8px',
             flexWrap: 'wrap',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.84rem' }}>
-            <Trophy size={15} color="var(--gold)" />
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.82rem' }}>
+            {isSpectator ? <Eye size={15} color="var(--emerald-bright)" /> : <Trophy size={15} color="var(--gold)" />}
             <span>
-              <strong>{activeTournamentMatch.tournamentTitle}</strong> · Rd {activeTournamentMatch.round}
+              <strong>{activeTournamentMatch.tournamentTitle}</strong>
+              {!activeTournamentMatch.isDirectOnlineRoom && ` · Rd ${activeTournamentMatch.round}`}
+              {isSpectator && ' · Spectator'}
             </span>
           </div>
-          <button
-            onClick={onReturnToTournament}
-            className="eos-pill-btn"
-            style={{ padding: '5px 10px', fontSize: '0.75rem' }}
-          >
-            {activeTournamentMatch.isDirectOnlineRoom ? 'Lobby' : 'Bracket'}
-          </button>
+          <div style={{ display: 'flex', gap: '6px' }}>
+            {isOnlineHumanMatch && !isSpectator && !gameState.result && opponentAwaySec >= 90 && (
+              <button
+                onClick={handleClaimAbandonWin}
+                style={{
+                  background: '#e11d48',
+                  color: '#fff',
+                  border: 'none',
+                  borderRadius: '8px',
+                  padding: '5px 10px',
+                  fontSize: '0.74rem',
+                  fontWeight: 800,
+                }}
+              >
+                Claim Win (90s Away)
+              </button>
+            )}
+            <button
+              onClick={onReturnToTournament}
+              className="eos-pill-btn"
+              style={{ padding: '5px 10px', fontSize: '0.75rem' }}
+            >
+              {activeTournamentMatch.isDirectOnlineRoom ? 'Lobby' : 'Bracket'}
+            </button>
+          </div>
         </div>
       )}
 
@@ -1568,8 +1829,14 @@ export const PlayView: React.FC<PlayViewProps> = ({
         <div className="eos-board-stage">
           {renderHudBar(topSide)}
 
-          <div style={{ height: '4px', borderRadius: '999px', overflow: 'hidden', background: '#2c4fa8', display: 'flex' }}>
-            <div style={{ width: `${materialEval}%`, background: '#c8323b', transition: 'width 260ms ease' }} />
+          {/* Accurate Engine Evaluation Bar */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div style={{ flex: 1, height: '5px', borderRadius: '999px', overflow: 'hidden', background: skin.evalBlueBar, display: 'flex' }}>
+              <div style={{ width: `${tacticalEval.redPct}%`, background: skin.evalRedBar, transition: 'width 260ms ease' }} />
+            </div>
+            <span className="mono" style={{ fontSize: '0.67rem', fontWeight: 800, color: 'var(--text-muted)', minWidth: '42px', textAlign: 'right' }}>
+              {tacticalEval.label}
+            </span>
           </div>
 
           <div className="eos-glass eos-board-frame">
@@ -1587,6 +1854,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   focusedSpotKey={boardInteractive ? focusedSpotKey : null}
                   hint={isReviewingHistory ? null : hint}
                   pieceStyle={pieceStyle}
+                  boardSkin={boardSkin}
                   showLabels={showPieceLabels}
                   highlightType={highlightType}
                   flipped={flipped}
@@ -1609,18 +1877,13 @@ export const PlayView: React.FC<PlayViewProps> = ({
               </div>
             </div>
 
-            {/* Subtle Victory Confetti on Human Win */}
             {gameState.result &&
               gameState.result.winner !== 'draw' &&
+              !isSpectator &&
               (mode === 'local' || gameState.result.winner === humanSide) && (
                 <div
                   aria-hidden="true"
-                  style={{
-                    position: 'absolute',
-                    inset: 0,
-                    pointerEvents: 'none',
-                    overflow: 'hidden',
-                  }}
+                  style={{ position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'hidden' }}
                 >
                   {Array.from({ length: 18 }).map((_, i) => (
                     <span
@@ -1652,8 +1915,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   className="eos-glass"
                   style={{
                     borderRadius: '18px',
-                    padding: '24px',
-                    maxWidth: '360px',
+                    padding: '22px',
+                    maxWidth: '370px',
                     width: '100%',
                     textAlign: 'center',
                     border: '1.5px solid var(--gold)',
@@ -1664,45 +1927,56 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     {gameState.result.reason.toUpperCase()}
                   </div>
                   <h2 style={{ margin: '0 0 8px', fontSize: '1.4rem', fontWeight: 900 }}>
-                    {gameState.result.winner === 'draw'
-                      ? 'Draw'
-                      : gameState.result.winner === 'red'
-                        ? 'Red wins!'
-                        : 'Blue wins!'}
+                    {winnerLabel}
                   </h2>
-                  <p style={{ margin: '0 0 18px', color: 'var(--text-muted)', fontSize: '0.88rem' }}>
+                  <p style={{ margin: '0 0 16px', color: 'var(--text-muted)', fontSize: '0.88rem' }}>
                     {gameState.result.detail}
                   </p>
                   <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', flexWrap: 'wrap' }}>
                     {activeTournamentMatch ? (
-                      <button
-                        onClick={onReturnToTournament}
-                        style={{
-                          background: 'var(--accent)',
-                          color: '#fff',
-                          border: 'none',
-                          borderRadius: '10px',
-                          padding: '10px 18px',
-                          fontWeight: 800,
-                        }}
-                      >
-                        {activeTournamentMatch.isDirectOnlineRoom ? 'Back to Lobby' : 'Back to Bracket'}
-                      </button>
+                      <>
+                        {activeTournamentMatch.isDirectOnlineRoom && !isSpectator && (
+                          <button
+                            onClick={handleOfferRematch}
+                            className="eos-cta-primary"
+                            style={{ borderRadius: '10px', padding: '10px 16px', fontWeight: 800, fontSize: '0.84rem' }}
+                          >
+                            {pendingRematch && pendingRematch.from !== humanSide
+                              ? 'Accept Rematch'
+                              : pendingRematch?.from === humanSide
+                                ? 'Rematch Sent…'
+                                : 'Rematch (Swap Sides)'}
+                          </button>
+                        )}
+                        <button
+                          onClick={onReturnToTournament}
+                          className="eos-pill-btn"
+                          style={{ padding: '10px 16px', fontWeight: 700, fontSize: '0.84rem' }}
+                        >
+                          {activeTournamentMatch.isDirectOnlineRoom ? 'Lobby' : 'Bracket'}
+                        </button>
+                      </>
                     ) : (
                       <button
                         onClick={() => startNewGame()}
-                        style={{
-                          background: 'var(--accent)',
-                          color: '#fff',
-                          border: 'none',
-                          borderRadius: '10px',
-                          padding: '10px 18px',
-                          fontWeight: 800,
-                        }}
+                        className="eos-cta-primary"
+                        style={{ borderRadius: '10px', padding: '10px 18px', fontWeight: 800 }}
                       >
                         Rematch
                       </button>
                     )}
+                    <button
+                      onClick={() =>
+                        onOpenReview(
+                          `${mode === 'online' ? activeTournamentMatch?.opponentName ?? 'Online' : activeBot.name} Match`,
+                          [...gameState.history, cloneSnapshot(gameState)]
+                        )
+                      }
+                      className="eos-pill-btn"
+                      style={{ padding: '10px 14px', fontSize: '0.84rem', color: 'var(--emerald-bright)' }}
+                    >
+                      <Sparkles size={13} /> Review
+                    </button>
                     <button
                       onClick={() => setOverlayDismissed(true)}
                       className="eos-pill-btn"
@@ -1755,7 +2029,13 @@ export const PlayView: React.FC<PlayViewProps> = ({
                         fontWeight: 800,
                       }}
                     >
-                      <MiniPieceToken type={code} side={gameState.turn} pieceStyle={pieceStyle} size={15} />
+                      <MiniPieceToken
+                        type={code}
+                        side={gameState.turn}
+                        pieceStyle={pieceStyle}
+                        boardSkin={boardSkin}
+                        size={15}
+                      />
                       {code}
                     </button>
                   );
@@ -1787,6 +2067,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     type={previewMeta.type}
                     side={previewMeta.side}
                     pieceStyle={pieceStyle}
+                    boardSkin={boardSkin}
                     size={38}
                   />
                   <div style={{ lineHeight: 1.25 }}>
@@ -1808,6 +2089,27 @@ export const PlayView: React.FC<PlayViewProps> = ({
           {/* Instant Phone Action Strip right under the board */}
           <div className="eos-mobile-only-bar">
             <button
+              onClick={onToggleFocusMode}
+              className="eos-pill-btn"
+              title="Toggle Phone Focus Mode"
+              style={{
+                padding: '7px 9px',
+                fontSize: '0.74rem',
+                color: focusMode ? 'var(--emerald-bright)' : undefined,
+                borderColor: focusMode ? 'var(--emerald-bright)' : undefined,
+              }}
+            >
+              {focusMode ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+            </button>
+            <button
+              onClick={onOpenBoardSkins}
+              className="eos-pill-btn"
+              title="Board & Piece Colors"
+              style={{ padding: '7px 9px', fontSize: '0.74rem' }}
+            >
+              <Palette size={13} />
+            </button>
+            <button
               onClick={togglePieceLabels}
               className="eos-pill-btn"
               style={{
@@ -1817,27 +2119,25 @@ export const PlayView: React.FC<PlayViewProps> = ({
                 borderColor: showPieceLabels ? 'var(--emerald-bright)' : undefined,
               }}
             >
-              <Tags size={13} /> Labels
+              <Tags size={13} />
             </button>
             <button
               onClick={() => setBoardZoomed((z) => !z)}
               className="eos-pill-btn"
               style={{
-                padding: '7px 10px',
+                padding: '7px 9px',
                 fontSize: '0.74rem',
                 color: boardZoomed ? 'var(--emerald-bright)' : undefined,
-                borderColor: boardZoomed ? 'var(--emerald-bright)' : undefined,
               }}
             >
-              {boardZoomed ? <ZoomOut size={14} /> : <ZoomIn size={14} />}
-              {boardZoomed ? 'Fit' : 'Zoom'}
+              {boardZoomed ? <ZoomOut size={13} /> : <ZoomIn size={13} />}
             </button>
             <button
               onClick={handleEndTurnClick}
               disabled={!boardInteractive || !canEndTurn(gameState)}
               style={{
                 flex: 1,
-                padding: '7px 10px',
+                padding: '7px 9px',
                 borderRadius: '10px',
                 border: 'none',
                 background:
@@ -1845,58 +2145,58 @@ export const PlayView: React.FC<PlayViewProps> = ({
                 color:
                   boardInteractive && canEndTurn(gameState) ? '#fff' : 'var(--text-muted)',
                 fontWeight: 700,
-                fontSize: '0.75rem',
+                fontSize: '0.74rem',
                 opacity: boardInteractive && canEndTurn(gameState) ? 1 : 0.5,
               }}
             >
-              End Turn
+              End
             </button>
             <button
               onClick={handleUndo}
-              disabled={isBotAnimating || gameState.history.length === 0 || Boolean(gameState.result) || Boolean(pendingUndoRequest)}
+              disabled={isSpectator || isBotAnimating || gameState.history.length === 0 || Boolean(gameState.result) || Boolean(pendingUndoRequest)}
               className="eos-pill-btn"
               style={{
-                padding: '7px 9px',
-                fontSize: '0.74rem',
+                padding: '7px 8px',
+                fontSize: '0.73rem',
                 opacity:
-                  isBotAnimating || gameState.history.length === 0 || Boolean(gameState.result) || Boolean(pendingUndoRequest)
+                  isSpectator || isBotAnimating || gameState.history.length === 0 || Boolean(gameState.result) || Boolean(pendingUndoRequest)
                     ? 0.45
                     : 1,
               }}
             >
-              <Undo2 size={13} /> {pendingUndoRequest ? 'Sent' : 'Undo'}
+              <Undo2 size={13} />
             </button>
             <button
               onClick={handleDeclareDraw}
-              disabled={!gameStarted || Boolean(gameState.result)}
+              disabled={isSpectator || !gameStarted || Boolean(gameState.result)}
               className="eos-pill-btn"
               style={{
-                padding: '7px 9px',
-                fontSize: '0.74rem',
+                padding: '7px 8px',
+                fontSize: '0.73rem',
                 color: pendingDrawOffer ? 'var(--gold)' : undefined,
-                opacity: !gameStarted || Boolean(gameState.result) ? 0.45 : 1,
+                opacity: isSpectator || !gameStarted || Boolean(gameState.result) ? 0.45 : 1,
               }}
             >
-              <Handshake size={13} /> {pendingDrawOffer ? 'Offered' : 'Draw'}
+              <Handshake size={13} />
             </button>
             <button
               onClick={handleResign}
-              disabled={!gameStarted || Boolean(gameState.result)}
+              disabled={isSpectator || !gameStarted || Boolean(gameState.result)}
               className="eos-pill-btn"
               style={{
-                padding: '7px 9px',
-                fontSize: '0.74rem',
+                padding: '7px 8px',
+                fontSize: '0.73rem',
                 color: confirmResign ? '#fca5a5' : undefined,
-                opacity: !gameStarted || Boolean(gameState.result) ? 0.45 : 1,
+                opacity: isSpectator || !gameStarted || Boolean(gameState.result) ? 0.45 : 1,
               }}
             >
-              <Flag size={13} /> {confirmResign ? 'Sure?' : 'Resign'}
+              <Flag size={13} />
             </button>
             <button
               onClick={() => setFlipped((f) => !f)}
               title="Flip board"
               className="eos-pill-btn"
-              style={{ padding: '7px 9px', fontSize: '0.74rem' }}
+              style={{ padding: '7px 8px', fontSize: '0.73rem' }}
             >
               <ArrowLeftRight size={13} />
             </button>
@@ -1915,7 +2215,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
           }}
         >
           {/* Top Utility Icons */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' }}>
             <div style={{ display: 'flex', gap: '5px' }}>
               {!activeTournamentMatch && (
                 <>
@@ -1982,18 +2282,26 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
             <div style={{ display: 'flex', gap: '4px' }}>
               <button
+                onClick={onOpenBoardSkins}
+                title="Board Skins & Piece Colors"
+                className="eos-pill-btn"
+                style={{ width: '30px', height: '30px', padding: 0, color: 'var(--emerald-bright)' }}
+              >
+                <Palette size={13} />
+              </button>
+              <button
                 onClick={togglePieceLabels}
-                title="Show or hide piece rank codes (SU, CH, VR...)"
+                title="Show or hide piece rank codes"
                 className="eos-pill-btn"
                 style={{
-                  padding: '0 8px',
+                  padding: '0 7px',
                   height: '30px',
-                  fontSize: '0.7rem',
+                  fontSize: '0.68rem',
                   color: showPieceLabels ? 'var(--emerald-bright)' : undefined,
                   borderColor: showPieceLabels ? 'var(--emerald-bright)' : undefined,
                 }}
               >
-                <Tags size={12} /> Labels
+                <Tags size={12} />
               </button>
               <button
                 onClick={() => onChangePieceStyle(pieceStyle === 'figurine' ? 'disc' : 'figurine')}
@@ -2031,7 +2339,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
             </div>
           </div>
 
-          {/* Crisp Single Status Bar with Screen Reader Announcement */}
+          {/* Status Bar */}
           <div
             aria-live="polite"
             style={{
@@ -2068,96 +2376,99 @@ export const PlayView: React.FC<PlayViewProps> = ({
           </div>
 
           {/* Controls */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            {agreementBanner}
+          {!isSpectator && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              {agreementBanner}
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '6px' }}>
-              <button
-                onClick={handleEndTurnClick}
-                disabled={!boardInteractive || !canEndTurn(gameState)}
-                style={{
-                  padding: '9px 12px',
-                  borderRadius: '10px',
-                  border: 'none',
-                  background:
-                    boardInteractive && canEndTurn(gameState) ? 'var(--accent)' : 'var(--bg-elev)',
-                  color:
-                    boardInteractive && canEndTurn(gameState) ? '#fff' : 'var(--text-muted)',
-                  fontWeight: 700,
-                  fontSize: '0.85rem',
-                  opacity: boardInteractive && canEndTurn(gameState) ? 1 : 0.5,
-                }}
-              >
-                End Turn
-              </button>
-              <button
-                onClick={handleCoachHint}
-                disabled={!boardInteractive || gameState.phase !== 'IDLE' || Boolean(activeTournamentMatch)}
-                className="eos-pill-btn"
-                style={{
-                  padding: '9px 12px',
-                  fontSize: '0.8rem',
-                  opacity:
-                    !boardInteractive || gameState.phase !== 'IDLE' || Boolean(activeTournamentMatch)
-                      ? 0.45
-                      : 1,
-                }}
-              >
-                <Lightbulb size={14} color="var(--gold)" /> Hint
-              </button>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '6px' }}>
+                <button
+                  onClick={handleEndTurnClick}
+                  disabled={!boardInteractive || !canEndTurn(gameState)}
+                  style={{
+                    padding: '9px 12px',
+                    borderRadius: '10px',
+                    border: 'none',
+                    background:
+                      boardInteractive && canEndTurn(gameState) ? 'var(--accent)' : 'var(--bg-elev)',
+                    color:
+                      boardInteractive && canEndTurn(gameState) ? '#fff' : 'var(--text-muted)',
+                    fontWeight: 700,
+                    fontSize: '0.85rem',
+                    opacity: boardInteractive && canEndTurn(gameState) ? 1 : 0.5,
+                  }}
+                >
+                  End Turn
+                </button>
+                <button
+                  onClick={handleCoachHint}
+                  disabled={!boardInteractive || gameState.phase !== 'IDLE' || Boolean(activeTournamentMatch)}
+                  className="eos-pill-btn"
+                  style={{
+                    padding: '9px 12px',
+                    fontSize: '0.8rem',
+                    opacity:
+                      !boardInteractive || gameState.phase !== 'IDLE' || Boolean(activeTournamentMatch)
+                        ? 0.45
+                        : 1,
+                  }}
+                >
+                  <Lightbulb size={14} color="var(--gold)" /> Hint
+                </button>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px' }}>
+                <button
+                  onClick={handleUndo}
+                  disabled={isBotAnimating || gameState.history.length === 0 || Boolean(gameState.result) || Boolean(pendingUndoRequest)}
+                  className="eos-pill-btn"
+                  style={{
+                    padding: '8px 6px',
+                    fontSize: '0.78rem',
+                    color: pendingUndoRequest ? 'var(--emerald-bright)' : undefined,
+                    opacity:
+                      isBotAnimating || gameState.history.length === 0 || Boolean(gameState.result) || Boolean(pendingUndoRequest)
+                        ? 0.45
+                        : 1,
+                  }}
+                >
+                  <Undo2 size={13} /> {pendingUndoRequest ? 'Pending' : 'Undo'}
+                </button>
+                <button
+                  onClick={handleDeclareDraw}
+                  disabled={!gameStarted || Boolean(gameState.result)}
+                  className="eos-pill-btn"
+                  style={{
+                    padding: '8px 6px',
+                    fontSize: '0.76rem',
+                    color: pendingDrawOffer ? 'var(--gold)' : undefined,
+                    opacity: !gameStarted || Boolean(gameState.result) ? 0.45 : 1,
+                  }}
+                >
+                  <Handshake size={13} /> {pendingDrawOffer ? 'Offered' : 'Draw'}
+                </button>
+                <button
+                  onClick={handleResign}
+                  disabled={!gameStarted || Boolean(gameState.result)}
+                  className="eos-pill-btn"
+                  style={{
+                    padding: '8px 6px',
+                    fontSize: '0.78rem',
+                    color: confirmResign ? '#fca5a5' : undefined,
+                    opacity: !gameStarted || Boolean(gameState.result) ? 0.45 : 1,
+                  }}
+                >
+                  <Flag size={13} /> {confirmResign ? 'Confirm' : 'Resign'}
+                </button>
+              </div>
             </div>
+          )}
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px' }}>
-              <button
-                onClick={handleUndo}
-                disabled={isBotAnimating || gameState.history.length === 0 || Boolean(gameState.result) || Boolean(pendingUndoRequest)}
-                className="eos-pill-btn"
-                style={{
-                  padding: '8px 6px',
-                  fontSize: '0.78rem',
-                  color: pendingUndoRequest ? 'var(--emerald-bright)' : undefined,
-                  opacity:
-                    isBotAnimating || gameState.history.length === 0 || Boolean(gameState.result) || Boolean(pendingUndoRequest)
-                      ? 0.45
-                      : 1,
-                }}
-              >
-                <Undo2 size={13} /> {pendingUndoRequest ? 'Pending' : 'Undo'}
-              </button>
-              <button
-                onClick={handleDeclareDraw}
-                disabled={!gameStarted || Boolean(gameState.result)}
-                className="eos-pill-btn"
-                style={{
-                  padding: '8px 6px',
-                  fontSize: '0.76rem',
-                  color: pendingDrawOffer ? 'var(--gold)' : undefined,
-                  opacity: !gameStarted || Boolean(gameState.result) ? 0.45 : 1,
-                }}
-              >
-                <Handshake size={13} /> {pendingDrawOffer ? 'Offered' : 'Draw'}
-              </button>
-              <button
-                onClick={handleResign}
-                disabled={!gameStarted || Boolean(gameState.result)}
-                className="eos-pill-btn"
-                style={{
-                  padding: '8px 6px',
-                  fontSize: '0.78rem',
-                  color: confirmResign ? '#fca5a5' : undefined,
-                  opacity: !gameStarted || Boolean(gameState.result) ? 0.45 : 1,
-                }}
-              >
-                <Flag size={13} /> {confirmResign ? 'Confirm' : 'Resign'}
-              </button>
-            </div>
-          </div>
-
-          {/* Tabs */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '4px', padding: '4px', borderRadius: '10px', background: 'var(--bg-elev)' }}>
+          {/* Dock Tabs */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '4px', padding: '4px', borderRadius: '10px', background: 'var(--bg-elev)' }}>
             {(
               [
-                { id: 'moves', label: `Moves (${gameState.moves.length})` },
+                { id: 'moves', label: `Moves` },
+                { id: 'chat', label: `Chat${chatMessages.length > 0 ? ` (${chatMessages.length})` : ''}` },
                 { id: 'match', label: 'Setup' },
                 { id: 'rules', label: 'Rules' },
               ] as const
@@ -2168,13 +2479,13 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id)}
                   style={{
-                    padding: '6px',
+                    padding: '6px 4px',
                     borderRadius: '8px',
                     border: 'none',
                     background: active ? 'var(--bg-card-hover)' : 'transparent',
                     color: active ? 'var(--text)' : 'var(--text-muted)',
                     fontWeight: active ? 700 : 500,
-                    fontSize: '0.79rem',
+                    fontSize: '0.76rem',
                   }}
                 >
                   {tab.label}
@@ -2183,224 +2494,39 @@ export const PlayView: React.FC<PlayViewProps> = ({
             })}
           </div>
 
-          <div style={{ maxHeight: '340px', overflowY: 'auto' }}>
-            {activeTab === 'moves' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                {gameState.history.length > 0 && (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '5px' }}>
-                    <button onClick={() => setHistoryViewIndex(0)} disabled={historyViewIndex === 0} className="eos-pill-btn" style={{ padding: '5px', opacity: historyViewIndex === 0 ? 0.4 : 1 }}>
-                      <ChevronsLeft size={14} />
-                    </button>
-                    <button
-                      onClick={() => setHistoryViewIndex((idx) => (idx === null ? gameState.history.length - 1 : Math.max(0, idx - 1)))}
-                      disabled={historyViewIndex === 0}
-                      className="eos-pill-btn"
-                      style={{ padding: '5px', opacity: historyViewIndex === 0 ? 0.4 : 1 }}
-                    >
-                      <ChevronLeft size={14} />
-                    </button>
-                    <button
-                      onClick={() => setHistoryViewIndex((idx) => (idx === null || idx >= gameState.history.length - 1 ? null : idx + 1))}
-                      disabled={!isReviewingHistory}
-                      className="eos-pill-btn"
-                      style={{ padding: '5px', opacity: !isReviewingHistory ? 0.4 : 1 }}
-                    >
-                      <ChevronRight size={14} />
-                    </button>
-                    <button onClick={() => setHistoryViewIndex(null)} disabled={!isReviewingHistory} className="eos-pill-btn" style={{ padding: '5px', opacity: !isReviewingHistory ? 0.4 : 1 }}>
-                      <ChevronsRight size={14} />
-                    </button>
-                  </div>
-                )}
-
-                {moveRows.length === 0 ? (
-                  <p style={{ margin: '18px 0', color: 'var(--text-muted)', fontSize: '0.84rem', textAlign: 'center' }}>
-                    Red moves first.
-                  </p>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                    {moveRows.map((row) => (
-                      <div
-                        key={row.num}
-                        className="mono"
-                        style={{
-                          display: 'grid',
-                          gridTemplateColumns: '28px 1fr 1fr',
-                          gap: '6px',
-                          padding: '6px 8px',
-                          borderRadius: '8px',
-                          background: 'var(--bg-elev)',
-                          fontSize: '0.74rem',
-                        }}
-                      >
-                        <span style={{ color: 'var(--text-muted)' }}>{row.num}.</span>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                          {row.red.map((m) => (
-                            <span key={m.id} style={{ color: m.kind === 'capture' ? '#fca5a5' : 'var(--text)' }}>
-                              {formatShortMove(m)}
-                            </span>
-                          ))}
-                        </div>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                          {row.blue.map((m) => (
-                            <span key={m.id} style={{ color: m.kind === 'capture' ? '#93c5fd' : 'var(--text)' }}>
-                              {formatShortMove(m)}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {activeTab === 'match' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                {mode === 'bot' && !activeTournamentMatch && (
-                  <>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '5px' }}>
-                      {BOT_ROSTER.map((b) => (
-                        <button
-                          key={b.id}
-                          onClick={() => onChangeBotId(b.id)}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '6px',
-                            padding: '6px 8px',
-                            borderRadius: '8px',
-                            border: selectedBotId === b.id ? '1px solid var(--gold)' : '1px solid var(--border)',
-                            background: selectedBotId === b.id ? 'var(--gold-soft)' : 'var(--bg-elev)',
-                            color: 'var(--text)',
-                            fontSize: '0.76rem',
-                          }}
-                        >
-                          <BotAvatar botId={b.id} size={22} />
-                          <span>{b.name}</span>
-                        </button>
-                      ))}
-                    </div>
-
-                    {selectedBotId === 'kristel' && (
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
-                        {KRISTEL_TIERS.map((t) => (
-                          <button
-                            key={t.level}
-                            onClick={() => onChangeKristelLevel(t.level)}
-                            style={{
-                              padding: '5px 8px',
-                              borderRadius: '7px',
-                              border: kristelLevel === t.level ? '1px solid var(--gold)' : '1px solid var(--border)',
-                              background: kristelLevel === t.level ? 'var(--gold-soft)' : 'var(--bg-elev)',
-                              color: 'var(--text)',
-                              fontSize: '0.73rem',
-                            }}
-                          >
-                            {t.label}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '5px' }}>
-                      {(['red', 'blue', 'random'] as SideChoice[]).map((s) => (
-                        <button
-                          key={s}
-                          onClick={() => setSideChoice(s)}
-                          style={{
-                            padding: '6px',
-                            borderRadius: '8px',
-                            border: sideChoice === s ? '1px solid var(--gold)' : '1px solid var(--border)',
-                            background: sideChoice === s ? 'var(--gold-soft)' : 'var(--bg-elev)',
-                            color: 'var(--text)',
-                            fontSize: '0.76rem',
-                            textTransform: 'capitalize',
-                          }}
-                        >
-                          {s}
-                        </button>
-                      ))}
-                    </div>
-                  </>
-                )}
-
-                {!activeTournamentMatch && (
-                  <>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '5px' }}>
-                      {TIME_PRESETS.map((p) => (
-                        <button
-                          key={p.id}
-                          onClick={() => setPresetId(p.id)}
-                          style={{
-                            padding: '7px 8px',
-                            borderRadius: '8px',
-                            border: presetId === p.id ? '1px solid var(--gold)' : '1px solid var(--border)',
-                            background: presetId === p.id ? 'var(--gold-soft)' : 'var(--bg-elev)',
-                            color: 'var(--text)',
-                            fontSize: '0.76rem',
-                            textAlign: 'left',
-                          }}
-                        >
-                          <strong>{p.label}</strong>{' '}
-                          <span className="mono" style={{ color: 'var(--text-muted)' }}>
-                            {p.id === 'custom' ? `${customMin}|${customInc}` : p.sublabel}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-
-                    {presetId === 'custom' && (
-                      <div style={{ display: 'flex', gap: '8px' }}>
-                        <input
-                          type="number"
-                          min={1}
-                          max={180}
-                          value={customMin}
-                          onChange={(e) => setCustomMin(Number(e.target.value) || 1)}
-                          style={{ width: '100%', padding: '6px', borderRadius: '7px', border: '1px solid var(--border)', background: 'var(--bg-elev)', color: 'var(--text)' }}
-                        />
-                        <input
-                          type="number"
-                          min={0}
-                          max={60}
-                          value={customInc}
-                          onChange={(e) => setCustomInc(Number(e.target.value) || 0)}
-                          style={{ width: '100%', padding: '6px', borderRadius: '7px', border: '1px solid var(--border)', background: 'var(--bg-elev)', color: 'var(--text)' }}
-                        />
-                      </div>
-                    )}
-
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '0.8rem', cursor: 'pointer' }}>
-                      <input type="checkbox" checked={noClockPref} onChange={(e) => setNoClockPref(e.target.checked)} />
-                      Untimed game
-                    </label>
-
-                    <button
-                      onClick={() => startNewGame(mode, sideChoice, noClockPref)}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: '6px',
-                        padding: '10px',
-                        borderRadius: '10px',
-                        border: 'none',
-                        background: 'var(--accent)',
-                        color: '#fff',
-                        fontWeight: 700,
-                        fontSize: '0.85rem',
-                      }}
-                    >
-                      <Sliders size={14} /> <Play size={13} fill="currentColor" /> Start New Match
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
-
-            {activeTab === 'rules' && <RulesPanel pieceStyle={pieceStyle} />}
-          </div>
+          <PlayViewDock
+            activeTab={activeTab}
+            moves={gameState.moves}
+            historyCount={gameState.history.length}
+            historyViewIndex={historyViewIndex}
+            isReviewingHistory={isReviewingHistory}
+            onSetHistoryViewIndex={setHistoryViewIndex}
+            chatMessages={chatMessages}
+            playerId={playerId}
+            spectatorMode={isSpectator}
+            canChat={isOnlineHumanMatch}
+            onSendChat={handleSendMatchChat}
+            mode={mode}
+            hasActiveMatch={Boolean(activeTournamentMatch)}
+            selectedBotId={selectedBotId}
+            onChangeBotId={onChangeBotId}
+            kristelLevel={kristelLevel}
+            onChangeKristelLevel={onChangeKristelLevel}
+            sideChoice={sideChoice}
+            onChangeSideChoice={setSideChoice}
+            presetId={presetId}
+            onChangePresetId={setPresetId}
+            customMin={customMin}
+            onChangeCustomMin={setCustomMin}
+            customInc={customInc}
+            onChangeCustomInc={setCustomInc}
+            noClockPref={noClockPref}
+            onChangeNoClockPref={setNoClockPref}
+            onStartNewGame={() => startNewGame(mode, sideChoice, noClockPref)}
+            pieceStyle={pieceStyle}
+            boardSkin={boardSkin}
+            onOpenBoardSkins={onOpenBoardSkins}
+          />
         </aside>
       </div>
     </div>

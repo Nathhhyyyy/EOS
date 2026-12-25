@@ -16,10 +16,21 @@ import {
   SPOT_BY_COORD,
   SPOTS,
 } from './eos';
-import { applyBotTurnPlan, chooseKristelPlan, KristelLevel } from './kristel';
+import { applyBotTurnPlan, chooseKristelPlan, evaluateBoardAdvantage, KristelLevel } from './kristel';
 import { BOT_ROSTER, chooseBotPlan } from './bots';
 import { computeEloDelta, getRankForRating } from './auth';
-import { createCustomTournament, joinTournament, recordPairingResult, startTournament } from './tournaments';
+import { BOARD_SKINS, getBoardSkin } from './boardThemes';
+import { createPuzzleGameState, EOS_PUZZLES, GUIDED_TUTORIAL_TASKS } from './puzzles';
+import {
+  addTournamentChatMessage,
+  computeBuchholzStandings,
+  createCustomTournament,
+  joinTournament,
+  recordPairingResult,
+  removeTournamentParticipant,
+  startTournament,
+  togglePlayerReady,
+} from './tournaments';
 
 describe('EOS Philippine Chess Engine', () => {
   it('has exactly 111 valid checkerboard spots and exact keys', () => {
@@ -246,5 +257,93 @@ describe('EOS Philippine Chess Engine', () => {
     const winner = afterR1.participants.find((p) => p.id === pairing.redId);
     expect(winner?.points).toBe(1);
     expect(afterR1.currentRound).toBe(2);
+  });
+
+  it('evaluates board advantage accurately for symmetric and tactical positions', () => {
+    const initial = createInitialGameState();
+    const startEval = evaluateBoardAdvantage(initial.pieces, 'red');
+    expect(startEval.redPct).toBeGreaterThanOrEqual(40);
+    expect(startEval.redPct).toBeLessThanOrEqual(65);
+
+    const redWinningPieces: Piece[] = [
+      { id: 'r-su', side: 'red', type: 'SU', spotKey: SPOT_BY_COORD.get('I1')!.key, hasMoved: false },
+      { id: 'r-ch', side: 'red', type: 'CH', spotKey: SPOT_BY_COORD.get('G5')!.key, hasMoved: true },
+      { id: 'r-vr', side: 'red', type: 'VR', spotKey: SPOT_BY_COORD.get('E3')!.key, hasMoved: true },
+      { id: 'b-su', side: 'blue', type: 'SU', spotKey: SPOT_BY_COORD.get('I13')!.key, hasMoved: false },
+    ];
+    const redAhead = evaluateBoardAdvantage(redWinningPieces, 'red');
+    expect(redAhead.redScore).toBeGreaterThan(2.5);
+    expect(redAhead.redPct).toBeGreaterThan(68);
+  });
+
+  it('handles Swiss odd-player Byes, Buchholz tiebreakers, Knockout elimination, Ready Check & Chat', () => {
+    let ev = createCustomTournament({
+      title: '3-Player Swiss',
+      format: 'Swiss',
+      minutes: 5,
+      increment: 3,
+      totalRounds: 2,
+    });
+    ev = joinTournament(ev, 'p1', 'Rizal', 1400, 0);
+    ev = joinTournament(ev, 'p2', 'Bonifacio', 1300, 1);
+    ev = joinTournament(ev, 'p3', 'Luna', 1200, 2);
+
+    ev = togglePlayerReady(ev, 'p1');
+    expect(ev.readyPlayerIds).toContain('p1');
+
+    ev = addTournamentChatMessage(ev, 'p1', 'Rizal', 'Good luck!');
+    expect(ev.chat?.length).toBe(1);
+
+    ev = removeTournamentParticipant(ev, 'p3');
+    expect(ev.participants).toHaveLength(2);
+    ev = joinTournament(ev, 'p3', 'Luna', 1200, 2);
+
+    const started = startTournament(ev);
+    expect(started.pairings).toHaveLength(1);
+    const byePlayer = started.participants.find((p) => p.hadBye);
+    expect(byePlayer?.points).toBe(1);
+
+    const p1Id = started.pairings[0].redId;
+    const afterR1 = recordPairingResult(started, started.pairings[0].id, 'red', 'Checkmate');
+    const standings = computeBuchholzStandings(afterR1.participants, afterR1.pairings);
+    expect(standings[0].buchholz).toBeTypeOf('number');
+    expect(standings.some((s) => s.id === p1Id && s.wins === 1)).toBe(true);
+
+    // Knockout format eliminates losers after Round 1
+    let ko = createCustomTournament({
+      title: '4-Player Knockout',
+      format: 'Knockout',
+      minutes: 3,
+      increment: 2,
+      totalRounds: 2,
+    });
+    ko = joinTournament(ko, 'a', 'A', 1400, 0);
+    ko = joinTournament(ko, 'b', 'B', 1300, 1);
+    ko = joinTournament(ko, 'c', 'C', 1200, 2);
+    ko = joinTournament(ko, 'd', 'D', 1100, 3);
+    let koStarted = startTournament(ko);
+    expect(koStarted.pairings).toHaveLength(2);
+    koStarted = recordPairingResult(koStarted, koStarted.pairings[0].id, 'red', 'Resign');
+    koStarted = recordPairingResult(koStarted, koStarted.pairings[1].id, 'blue', 'Timeout');
+    expect(koStarted.currentRound).toBe(2);
+    const finals = koStarted.pairings.filter((p) => p.round === 2);
+    expect(finals).toHaveLength(1);
+  });
+
+  it('ships at least 5 board+piece themes with darker-side first and valid puzzles/tutorials', () => {
+    expect(BOARD_SKINS.length).toBeGreaterThanOrEqual(5);
+    expect(getBoardSkin('emerald-ivory').firstSide.top).toBeTruthy();
+
+    expect(EOS_PUZZLES.length).toBeGreaterThanOrEqual(5);
+    for (const puz of EOS_PUZZLES) {
+      const st = createPuzzleGameState(puz);
+      expect(st.pieces.length).toBeGreaterThan(2);
+      expect(puz.checkSolved(st)).toBe(false);
+    }
+
+    expect(GUIDED_TUTORIAL_TASKS.length).toBeGreaterThanOrEqual(4);
+    for (const task of GUIDED_TUTORIAL_TASKS) {
+      expect(task.pieces.length).toBeGreaterThan(2);
+    }
   });
 });

@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { BoardSkinId, getBoardSkin } from '../engine/boardThemes';
 import {
   buildOccupancyMap,
   COLS,
@@ -39,13 +40,16 @@ export interface EosBoardProps {
   focusedSpotKey?: number | null;
   hint?: HintHighlight | null;
   pieceStyle?: PieceStyle;
+  boardSkin?: BoardSkinId;
   showLabels?: boolean;
   highlightType?: PieceType | null;
+  enablePinchZoom?: boolean;
   flipped?: boolean;
   interactive?: boolean;
   turnSide?: 'red' | 'blue';
   onSelectPiece?: (pieceId: string) => void;
   onInspectPiece?: (piece: Piece | null) => void;
+  onClickSpot?: (spotKey: number) => void;
   onMoveToSpot?: (spotKey: number) => void;
   onCaptureTarget?: (targetId: string) => void;
   onDeselect?: () => void;
@@ -64,13 +68,16 @@ export const EosBoard: React.FC<EosBoardProps> = ({
   focusedSpotKey = null,
   hint = null,
   pieceStyle = 'figurine',
+  boardSkin = 'classic',
   showLabels = true,
   highlightType = null,
+  enablePinchZoom = true,
   flipped = false,
   interactive = true,
   turnSide,
   onSelectPiece,
   onInspectPiece,
+  onClickSpot,
   onMoveToSpot,
   onCaptureTarget,
   onDeselect,
@@ -81,6 +88,21 @@ export const EosBoard: React.FC<EosBoardProps> = ({
   const lastDragEndMsRef = useRef<number>(0);
   const [hoveredMoveKey, setHoveredMoveKey] = useState<number | null>(null);
   const [hoveredPieceId, setHoveredPieceId] = useState<string | null>(null);
+  const [pinchZoom, setPinchZoom] = useState<{ scale: number; x: number; y: number }>({
+    scale: 1,
+    x: 0,
+    y: 0,
+  });
+  const pinchStartRef = useRef<{
+    dist: number;
+    scale: number;
+    midX: number;
+    midY: number;
+    panX: number;
+    panY: number;
+  } | null>(null);
+  const panStartRef = useRef<{ clientX: number; clientY: number; panX: number; panY: number } | null>(null);
+  const skin = useMemo(() => getBoardSkin(boardSkin), [boardSkin]);
   const [dragState, setDragState] = useState<{
     pieceId: string;
     x: number;
@@ -265,8 +287,93 @@ export const EosBoard: React.FC<EosBoardProps> = ({
     setHoveredMoveKey(null);
   };
 
+  const clampPan = (scale: number, x: number, y: number) => {
+    const maxOffset = (scale - 1) * 180;
+    return {
+      scale,
+      x: Math.max(-maxOffset, Math.min(maxOffset, x)),
+      y: Math.max(-maxOffset, Math.min(maxOffset, y)),
+    };
+  };
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (!enablePinchZoom) return;
+    if (e.touches.length === 2) {
+      setDragState(null);
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      pinchStartRef.current = {
+        dist: Math.hypot(dx, dy) || 1,
+        scale: pinchZoom.scale,
+        midX: (e.touches[0].clientX + e.touches[1].clientX) / 2,
+        midY: (e.touches[0].clientY + e.touches[1].clientY) / 2,
+        panX: pinchZoom.x,
+        panY: pinchZoom.y,
+      };
+      panStartRef.current = null;
+    } else if (e.touches.length === 1 && pinchZoom.scale > 1.05 && !dragState) {
+      panStartRef.current = {
+        clientX: e.touches[0].clientX,
+        clientY: e.touches[0].clientY,
+        panX: pinchZoom.x,
+        panY: pinchZoom.y,
+      };
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (!enablePinchZoom) return;
+    if (e.touches.length === 2 && pinchStartRef.current) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const dist = Math.hypot(dx, dy) || 1;
+      const nextScale = Math.max(
+        1,
+        Math.min(2.3, pinchStartRef.current.scale * (dist / pinchStartRef.current.dist))
+      );
+      const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+      const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+      const nx = pinchStartRef.current.panX + (midX - pinchStartRef.current.midX);
+      const ny = pinchStartRef.current.panY + (midY - pinchStartRef.current.midY);
+      setPinchZoom(nextScale <= 1.02 ? { scale: 1, x: 0, y: 0 } : clampPan(nextScale, nx, ny));
+    } else if (e.touches.length === 1 && panStartRef.current && pinchZoom.scale > 1.05 && !dragState) {
+      const nx = panStartRef.current.panX + (e.touches[0].clientX - panStartRef.current.clientX);
+      const ny = panStartRef.current.panY + (e.touches[0].clientY - panStartRef.current.clientY);
+      setPinchZoom(clampPan(pinchZoom.scale, nx, ny));
+    }
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length < 2) pinchStartRef.current = null;
+    if (e.touches.length === 0) panStartRef.current = null;
+  };
+
   return (
-    <svg
+    <div
+      style={{ position: 'relative', overflow: 'hidden', borderRadius: '12px' }}
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+    >
+      {pinchZoom.scale > 1.05 && (
+        <button
+          type="button"
+          onClick={() => setPinchZoom({ scale: 1, x: 0, y: 0 })}
+          className="eos-pill-btn mono"
+          style={{
+            position: 'absolute',
+            top: '8px',
+            right: '8px',
+            zIndex: 12,
+            padding: '4px 9px',
+            fontSize: '0.68rem',
+            background: 'rgba(5, 10, 20, 0.85)',
+          }}
+        >
+          Reset {pinchZoom.scale.toFixed(1)}×
+        </button>
+      )}
+      <svg
       ref={svgRef}
       id="board"
       viewBox="-18 -6 742 574"
@@ -277,9 +384,14 @@ export const EosBoard: React.FC<EosBoardProps> = ({
         height: 'auto',
         display: 'block',
         userSelect: 'none',
-        touchAction: dragState ? 'none' : 'manipulation',
+        touchAction: dragState || pinchZoom.scale > 1.05 ? 'none' : 'manipulation',
         filter: blurred ? 'blur(3.5px) brightness(0.75)' : 'none',
-        transition: 'filter 200ms ease',
+        transform:
+          pinchZoom.scale > 1.01
+            ? `translate(${pinchZoom.x}px, ${pinchZoom.y}px) scale(${pinchZoom.scale})`
+            : undefined,
+        transformOrigin: 'center center',
+        transition: pinchStartRef.current || panStartRef.current ? 'none' : 'filter 200ms ease, transform 140ms ease',
       }}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
@@ -294,13 +406,16 @@ export const EosBoard: React.FC<EosBoardProps> = ({
       }}
     >
       <defs>
-        <radialGradient id="eosFeltGrad" cx="50%" cy="50%" r="65%">
-          <stop offset="0%" stopColor="#13814a" />
-          <stop offset="100%" stopColor="#0a4f2b" />
+        <radialGradient id={`eosFeltGrad-${boardSkin}`} cx="50%" cy="50%" r="65%">
+          <stop offset="0%" stopColor={skin.boardInner} />
+          <stop offset="100%" stopColor={skin.boardOuter} />
         </radialGradient>
-        <radialGradient id="eosDiscGrad" cx="35%" cy="30%" r="70%">
-          <stop offset="0%" stopColor="#ffffff" />
-          <stop offset="100%" stopColor="#e4e3d8" />
+        <pattern id={`eosWeave-${boardSkin}`} width="16" height="16" patternUnits="userSpaceOnUse">
+          <path d="M 0 16 L 16 0 M -4 4 L 4 -4 M 12 20 L 20 12" stroke="rgba(255,255,255,0.035)" strokeWidth="1" />
+        </pattern>
+        <radialGradient id={`eosDiscGrad-${boardSkin}`} cx="35%" cy="30%" r="70%">
+          <stop offset="0%" stopColor={skin.discFillTop} />
+          <stop offset="100%" stopColor={skin.discFillBot} />
         </radialGradient>
         <filter id="pieceShadow" x="-25%" y="-25%" width="150%" height="150%">
           <feDropShadow dx="0" dy="2.2" stdDeviation="2.2" floodColor="rgba(0,0,0,0.34)" />
@@ -324,27 +439,36 @@ export const EosBoard: React.FC<EosBoardProps> = ({
         width="742"
         height="574"
         rx="14"
-        fill="#082e1b"
-        stroke="rgba(232,182,44,0.28)"
+        fill={skin.gutterBg}
+        stroke={skin.gutterStroke}
         strokeWidth="1.5"
       />
 
-      {/* Green Felt Surface */}
+      {/* Board Felt Surface + subtle woven texture */}
       <rect
         x="0"
         y="0"
         width="708"
         height="548"
         rx="10"
-        fill="url(#eosFeltGrad)"
-        stroke="rgba(255,255,255,0.12)"
+        fill={`url(#eosFeltGrad-${boardSkin})`}
+        stroke="rgba(255,255,255,0.14)"
         strokeWidth="1"
         onClick={tryDeselect}
+      />
+      <rect
+        x="0"
+        y="0"
+        width="708"
+        height="548"
+        rx="10"
+        fill={`url(#eosWeave-${boardSkin})`}
+        pointerEvents="none"
       />
 
       {/* Coordinate labels */}
       <g
-        fill="rgba(238,242,247,0.68)"
+        fill={skin.coordFill}
         fontSize="10.5"
         fontWeight="700"
         fontFamily="JetBrains Mono, monospace"
@@ -362,7 +486,7 @@ export const EosBoard: React.FC<EosBoardProps> = ({
       </g>
 
       {/* Diagonal lattice connector lines */}
-      <g stroke="rgba(255,255,255,0.18)" strokeWidth="2.2" strokeLinecap="round">
+      <g stroke={skin.gridLine} strokeWidth="2.2" strokeLinecap="round">
         {connectorLines.map((line) => (
           <line key={line.key} x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2} />
         ))}
@@ -399,6 +523,10 @@ export const EosBoard: React.FC<EosBoardProps> = ({
             onClick={(e) => {
               e.stopPropagation();
               if (!interactive) return;
+              if (onClickSpot) {
+                onClickSpot(spot.key);
+                return;
+              }
               if (canClickMove && onMoveToSpot) {
                 setHoveredMoveKey(null);
                 onMoveToSpot(spot.key);
@@ -418,7 +546,7 @@ export const EosBoard: React.FC<EosBoardProps> = ({
                     ? '#fef3c7'
                     : isHintPieceSpot || isHintDest
                       ? '#bae6fd'
-                      : 'url(#eosDiscGrad)'
+                      : `url(#eosDiscGrad-${boardSkin})`
               }
               stroke={
                 isKeyboardFocused
@@ -427,7 +555,7 @@ export const EosBoard: React.FC<EosBoardProps> = ({
                     ? '#0284c7'
                     : isSelectedSpot || isLastMoveSpot
                       ? '#e8b62c'
-                      : '#b9bcae'
+                      : skin.discStroke
               }
               strokeWidth={
                 isKeyboardFocused
@@ -626,6 +754,7 @@ export const EosBoard: React.FC<EosBoardProps> = ({
                 type={piece.type}
                 side={piece.side}
                 pieceStyle={pieceStyle}
+                boardSkin={boardSkin}
                 isSelected={isSelected}
                 isHighlighted={isHighlighted}
                 showLabels={showLabels}
@@ -716,6 +845,7 @@ export const EosBoard: React.FC<EosBoardProps> = ({
           </g>
         );
       })}
-    </svg>
+      </svg>
+    </div>
   );
 };

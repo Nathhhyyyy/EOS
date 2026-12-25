@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
   BookOpen,
+  Download,
   Gamepad2,
   Globe,
   Home,
@@ -18,24 +19,27 @@ import { UserAvatarBadge } from './components/BotAvatar';
 import { CommandPalette } from './components/CommandPalette';
 import { EosEmblem } from './components/EosEmblem';
 import { GuestStats, HomeView } from './components/HomeView';
-import { LearnView } from './components/LearnView';
-import { PieceStyle } from './components/PieceArt';
-import { ActiveTournamentMatch, OpponentMode, PlayView } from './components/PlayView';
-import { MatchRecord, StatsView } from './components/StatsView';
-import { TournamentsView } from './components/TournamentsView';
+import type { PieceStyle } from './components/PieceArt';
+import type { MatchRecord } from './components/StatsView';
+import type { OnlineLobbyTab } from './components/TournamentsView';
 import {
+  fetchCloudMatchHistoryAsync,
   getActiveSessionAccount,
   logoutAccountAsync,
   restoreSessionAsync,
+  saveMatchRecordCloudAsync,
   updateAccountAfterMatchAsync,
   UserAccount,
 } from './engine/auth';
+import { BOARD_SKINS, BoardSkinId } from './engine/boardThemes';
 import { BotId } from './engine/bots';
-import { opponentOf, Side } from './engine/eos';
+import { GameSnapshot, opponentOf, Side } from './engine/eos';
 import { KristelLevel } from './engine/kristel';
+import type { ActiveTournamentMatch, OpponentMode } from './engine/matchTypes';
 import {
   closeOnlineRoomAsync,
   createOnlineRoomAsync,
+  fetchOnlineRoomByIdAsync,
   fetchOnlineRoomsAsync,
   joinOnlineRoomAsync,
   loadLocalOnlineRooms,
@@ -43,6 +47,7 @@ import {
   subscribeOnlineRooms,
 } from './engine/onlineRooms';
 import {
+  deleteTournamentAsync,
   fetchTournamentsWithMetaAsync,
   loadLocalTournaments,
   recordPairingResult,
@@ -52,10 +57,47 @@ import {
   TournamentEvent,
   upsertTournamentAsync,
 } from './engine/tournaments';
-import { isOnlineConfigured } from './lib/supabase';
+import { isOnlineConfigured, supabase } from './lib/supabase';
+import {
+  getSoundPack,
+  playNotifyPing,
+  setSoundPack as persistSoundPack,
+  SoundPackId,
+} from './utils/sound';
+
+const PlayView = lazy(() =>
+  import('./components/PlayView').then((m) => ({ default: m.PlayView }))
+);
+const TournamentsView = lazy(() =>
+  import('./components/TournamentsView').then((m) => ({ default: m.TournamentsView }))
+);
+const LearnView = lazy(() =>
+  import('./components/LearnView').then((m) => ({ default: m.LearnView }))
+);
+const StatsView = lazy(() =>
+  import('./components/StatsView').then((m) => ({ default: m.StatsView }))
+);
+const BoardSkinModal = lazy(() =>
+  import('./components/BoardSkinModal').then((m) => ({ default: m.BoardSkinModal }))
+);
+const PlayerProfileModal = lazy(() =>
+  import('./components/PlayerProfileModal').then((m) => ({
+    default: m.PlayerProfileModal,
+  }))
+);
+const PostGameReviewModal = lazy(() =>
+  import('./components/PostGameReviewModal').then((m) => ({
+    default: m.PostGameReviewModal,
+  }))
+);
 
 type Page = 'home' | 'play' | 'tournaments' | 'learn' | 'stats';
 type Theme = 'dark' | 'light' | 'habi';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
 
 const THEME_OPTIONS: {
   id: Theme;
@@ -96,9 +138,9 @@ function getInitialGuestName(): string {
   }
 }
 
-function getInitialStats(): GuestStats {
+function loadStatsKey(key: string): GuestStats {
   try {
-    const raw = localStorage.getItem('eos_guest_stats');
+    const raw = localStorage.getItem(key);
     if (raw) return JSON.parse(raw) as GuestStats;
   } catch {
     // ignore
@@ -136,14 +178,55 @@ function getInitialPieceStyle(): PieceStyle {
   return 'figurine';
 }
 
+function getInitialBoardSkin(): BoardSkinId {
+  try {
+    const saved = localStorage.getItem('eos_board_skin') as BoardSkinId | null;
+    if (saved && BOARD_SKINS.some((s) => s.id === saved)) return saved;
+  } catch {
+    // ignore
+  }
+  return 'classic';
+}
+
+const PageLoader: React.FC = () => (
+  <div
+    style={{
+      maxWidth: '960px',
+      margin: '32px auto',
+      padding: '32px 20px',
+      textAlign: 'center',
+      color: 'var(--text-muted)',
+      fontSize: '0.9rem',
+      fontWeight: 600,
+    }}
+  >
+    Loading Arena…
+  </div>
+);
+
 export function App() {
   const [page, setPage] = useState<Page>('home');
   const [playMode, setPlayMode] = useState<OpponentMode>('bot');
   const [theme, setTheme] = useState<Theme>(getInitialTheme);
   const [pieceStyle, setPieceStyle] = useState<PieceStyle>(getInitialPieceStyle);
+  const [boardSkin, setBoardSkin] = useState<BoardSkinId>(getInitialBoardSkin);
+  const [soundPack, setSoundPackState] = useState<SoundPackId>(getSoundPack);
+  const [focusMode, setFocusMode] = useState(false);
+
   const [themeModalOpen, setThemeModalOpen] = useState(false);
+  const [skinModalOpen, setSkinModalOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authInitialTab, setAuthInitialTab] = useState<'login' | 'signup' | 'recovery'>('login');
   const [cmdOpen, setCmdOpen] = useState(false);
+
+  const [inspectedPlayerKey, setInspectedPlayerKey] = useState<string | null>(null);
+  const [reviewModal, setReviewModal] = useState<{
+    title: string;
+    snapshots: GameSnapshot[];
+  } | null>(null);
+  const [installPromptEvent, setInstallPromptEvent] =
+    useState<BeforeInstallPromptEvent | null>(null);
+
   const [quickLaunchConfig, setQuickLaunchConfig] = useState<{
     presetId: string;
     untimed: boolean;
@@ -154,13 +237,15 @@ export function App() {
     isOnlineConfigured ? null : getActiveSessionAccount()
   );
   const [guestName, setGuestName] = useState<string>(getInitialGuestName);
-  const [guestStats, setGuestStats] = useState<GuestStats>(getInitialStats);
+  const [guestStats, setGuestStats] = useState<GuestStats>(() => loadStatsKey('eos_guest_stats'));
+  const [aiStats, setAiStats] = useState<GuestStats>(() => loadStatsKey('eos_ai_stats'));
   const [matchHistory, setMatchHistory] = useState<MatchRecord[]>(getInitialHistory);
 
   const [selectedBotId, setSelectedBotId] = useState<BotId>('kristel');
   const [kristelLevel, setKristelLevel] = useState<KristelLevel>(3);
 
-  const [onlineLobbyTab, setOnlineLobbyTab] = useState<'rooms' | 'tournaments'>('rooms');
+  const [onlineLobbyTab, setOnlineLobbyTab] = useState<OnlineLobbyTab>('rooms');
+  const [deepLinkedTourneyId, setDeepLinkedTourneyId] = useState<string | null>(null);
   const [onlineRooms, setOnlineRooms] = useState<OnlineRoom[]>(loadLocalOnlineRooms);
   const [tournaments, setTournaments] = useState<TournamentEvent[]>(loadLocalTournaments);
   const [unsyncedLocalCount, setUnsyncedLocalCount] = useState<number>(0);
@@ -168,12 +253,14 @@ export function App() {
   const [activeTournamentMatch, setActiveTournamentMatch] =
     useState<ActiveTournamentMatch | null>(null);
 
+  const rematchHostRoomIdRef = useRef<string | null>(null);
+
   const isGuest = account === null;
   const playerId = account ? account.id : `guest-${guestName}`;
   const playerName = account ? account.username : guestName;
   const playerRating = account ? account.rating : 1200;
   const avatarId = account ? account.avatarId : 0;
-  const activeStats: GuestStats = account
+  const rankedStats: GuestStats = account
     ? {
         gamesPlayed: account.gamesPlayed,
         wins: account.wins,
@@ -183,20 +270,28 @@ export function App() {
     : guestStats;
 
   const enterRoomAsMatch = useCallback(
-    (room: OnlineRoom, currentUserId: string) => {
+    (room: OnlineRoom, currentUserId: string, spectatorMode = false) => {
       const amHost = room.hostId === currentUserId;
-      const mySide: Side = amHost ? room.hostSide : opponentOf(room.hostSide);
+      const mySide: Side = spectatorMode
+        ? 'red'
+        : amHost
+          ? room.hostSide
+          : opponentOf(room.hostSide);
       const oppName = amHost ? room.guestName ?? 'Opponent' : room.hostName;
+      const oppId = amHost ? room.guestId ?? undefined : room.hostId;
       const oppRating = amHost ? room.guestRating ?? 1200 : room.hostRating;
       const redPlayerId = room.hostSide === 'red' ? room.hostId : room.guestId ?? 'open';
       const bluePlayerId = room.hostSide === 'blue' ? room.hostId : room.guestId ?? 'open';
+      const redName = room.hostSide === 'red' ? room.hostName : room.guestName ?? 'Player';
+      const blueName = room.hostSide === 'blue' ? room.hostName : room.guestName ?? 'Player';
 
       setActiveTournamentMatch({
         tournamentId: 'online-room',
-        tournamentTitle: 'Live 1v1 Match',
+        tournamentTitle: spectatorMode ? 'Spectating Live 1v1' : 'Live 1v1 Match',
         round: 1,
         pairingId: '',
         matchId: room.id,
+        opponentId: oppId,
         opponentName: oppName,
         opponentRating: oppRating,
         humanSide: mySide,
@@ -205,6 +300,9 @@ export function App() {
         isDirectOnlineRoom: true,
         redPlayerId,
         bluePlayerId,
+        spectatorMode,
+        spectatorRedName: redName,
+        spectatorBlueName: blueName,
       });
       setPlayMode('online');
       setPage('play');
@@ -236,6 +334,23 @@ export function App() {
       })
       .catch(() => {});
 
+    let authSub: { unsubscribe: () => void } | null = null;
+    if (isOnlineConfigured && supabase) {
+      const { data } = supabase.auth.onAuthStateChange((event) => {
+        if (event === 'PASSWORD_RECOVERY') {
+          setAuthInitialTab('recovery');
+          setAuthModalOpen(true);
+        } else if (event === 'SIGNED_IN') {
+          restoreSessionAsync()
+            .then((acc) => {
+              if (acc) setAccount(acc);
+            })
+            .catch(() => {});
+        }
+      });
+      authSub = data.subscription;
+    }
+
     refreshLobbyFromCloud();
 
     const unsubTourneys = subscribeTournaments(() => {
@@ -251,18 +366,55 @@ export function App() {
     window.addEventListener('focus', refreshLobbyFromCloud);
     document.addEventListener('visibilitychange', onVisibility);
 
-    const pollId = window.setInterval(refreshLobbyFromCloud, 12000);
+    const pollId = window.setInterval(refreshLobbyFromCloud, 10000);
+
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPromptEvent(e as BeforeInstallPromptEvent);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
 
     return () => {
+      authSub?.unsubscribe();
       unsubTourneys();
       unsubRooms();
       window.removeEventListener('focus', refreshLobbyFromCloud);
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
       window.clearInterval(pollId);
     };
   }, [refreshLobbyFromCloud]);
 
-  // Sync any pre-Supabase local tournaments up to cloud once signed in
+  // URL invite deep linking (?room=... or ?tourney=...)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const roomParam = params.get('room');
+    const tourneyParam = params.get('tourney');
+
+    if (tourneyParam) {
+      setDeepLinkedTourneyId(tourneyParam);
+      setOnlineLobbyTab('tournaments');
+      setPage('tournaments');
+    } else if (roomParam) {
+      fetchOnlineRoomByIdAsync(roomParam)
+        .then((room) => {
+          if (!room) return;
+          if (
+            room.status === 'playing' &&
+            (room.hostId === playerId || room.guestId === playerId)
+          ) {
+            enterRoomAsMatch(room, playerId, false);
+          } else {
+            setOnlineLobbyTab('rooms');
+            setPage('tournaments');
+            setSyncMessage(`Invite link opened for ${room.hostName}'s 1v1 table.`);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [playerId, enterRoomAsMatch]);
+
+  // Hydrate cloud match history & sync pre-Supabase local tournaments on login
   useEffect(() => {
     if (!isOnlineConfigured || !account) return;
     syncLocalTournamentsToCloudAsync(account.id, account.username)
@@ -275,16 +427,65 @@ export function App() {
         }
       })
       .catch(() => {});
+
+    fetchCloudMatchHistoryAsync(account.id)
+      .then((cloudRows) => {
+        if (cloudRows.length === 0) return;
+        setMatchHistory((prev) => {
+          const byId = new Map(prev.map((m) => [m.id, m]));
+          for (const row of cloudRows) {
+            const existing = byId.get(row.id);
+            byId.set(row.id, {
+              id: row.id,
+              dateIso: row.dateIso,
+              opponent: row.opponent,
+              mode: row.mode,
+              outcome: row.outcome,
+              reason: row.reason,
+              movesCount: row.movesCount,
+              playerSide: row.playerSide,
+              pgnMoves: row.pgnMoves,
+              reviewSnapshots: existing?.reviewSnapshots,
+            });
+          }
+          return Array.from(byId.values())
+            .sort((a, b) => b.dateIso.localeCompare(a.dateIso))
+            .slice(0, 30);
+        });
+      })
+      .catch(() => {});
   }, [account, refreshLobbyFromCloud]);
 
-  // Auto-enter match when an opponent joins a 1v1 room you hosted
+  // Auto-enter match when an opponent joins your hosted 1v1 room or rematch room + Tab Badge & Sound Ping
   useEffect(() => {
+    const waitingMine = onlineRooms.some(
+      (r) => r.status === 'waiting' && r.hostId === playerId
+    );
+    document.title = waitingMine
+      ? '⏳ Waiting for opponent... | EOS Chess'
+      : 'EOS Philippine Chess';
+
+    const rematchRoomId = rematchHostRoomIdRef.current;
+    if (rematchRoomId) {
+      const joinedRematch = onlineRooms.find(
+        (r) => r.id === rematchRoomId && r.status === 'playing' && r.guestId
+      );
+      if (joinedRematch) {
+        rematchHostRoomIdRef.current = null;
+        if (document.hidden) playNotifyPing(false);
+        enterRoomAsMatch(joinedRematch, playerId, false);
+        return;
+      }
+    }
+
     if (activeTournamentMatch || page === 'play') return;
     const joinedMine = onlineRooms.find(
       (r) => r.status === 'playing' && r.hostId === playerId && r.guestId
     );
     if (joinedMine) {
-      enterRoomAsMatch(joinedMine, playerId);
+      if (document.hidden) playNotifyPing(false);
+      document.title = '● Match Ready! | EOS Chess';
+      enterRoomAsMatch(joinedMine, playerId, false);
     }
   }, [onlineRooms, playerId, activeTournamentMatch, page, enterRoomAsMatch]);
 
@@ -316,6 +517,20 @@ export function App() {
     }
   }, [pieceStyle]);
 
+  const handleSelectBoardSkin = useCallback((id: BoardSkinId) => {
+    setBoardSkin(id);
+    try {
+      localStorage.setItem('eos_board_skin', id);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleSelectSoundPack = useCallback((id: SoundPackId) => {
+    setSoundPackState(id);
+    persistSoundPack(id);
+  }, []);
+
   const handleUpdateTournament = useCallback(
     (updated: TournamentEvent, isNew = false) => {
       setTournaments((prev) => {
@@ -336,8 +551,26 @@ export function App() {
     []
   );
 
+  const handleDeleteTournament = useCallback((tournamentId: string) => {
+    setTournaments((prev) => {
+      const next = prev.filter((ev) => ev.id !== tournamentId);
+      saveLocalTournaments(next);
+      return next;
+    });
+    deleteTournamentAsync(tournamentId)
+      .then((res) => {
+        if (!res.ok && res.error) {
+          setSyncMessage(`Could not delete tournament from cloud: ${res.error}`);
+        } else {
+          setSyncMessage('Tournament removed.');
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   const handleSyncLocalTournaments = useCallback(async () => {
     if (!account) {
+      setAuthInitialTab('login');
       setAuthModalOpen(true);
       return;
     }
@@ -356,8 +589,15 @@ export function App() {
   }, [account, refreshLobbyFromCloud]);
 
   const handleHostOnlineRoom = useCallback(
-    async (minutes: number, increment: number, side: Side = 'red') => {
+    async (
+      minutes: number,
+      increment: number,
+      side: Side = 'red',
+      isPrivate = false,
+      password = ''
+    ) => {
       if (isOnlineConfigured && !account) {
+        setAuthInitialTab('login');
         setAuthModalOpen(true);
         return;
       }
@@ -369,6 +609,8 @@ export function App() {
         hostSide: side,
         minutes,
         increment,
+        isPrivate,
+        password,
       });
       if (!res.ok) {
         setSyncMessage(`Could not open 1v1 table: ${res.error}`);
@@ -377,29 +619,36 @@ export function App() {
       setOnlineRooms((prev) => [res.room, ...prev.filter((r) => r.id !== res.room.id)]);
       setOnlineLobbyTab('rooms');
       setPage('tournaments');
-      setSyncMessage(`1v1 Table (${minutes}|${increment}) is live! Waiting for an opponent to click Join.`);
+      setSyncMessage(
+        `${isPrivate ? 'Private ' : ''}1v1 Table (${minutes}|${increment}) is live! Share its link or wait for an opponent.`
+      );
     },
     [account, playerId, playerName, playerRating, avatarId]
   );
 
   const handleJoinOnlineRoom = useCallback(
-    async (room: OnlineRoom) => {
+    async (room: OnlineRoom, passwordInput = '') => {
       if (isOnlineConfigured && !account) {
+        setAuthInitialTab('login');
         setAuthModalOpen(true);
         return;
       }
-      const res = await joinOnlineRoomAsync(room, {
-        id: playerId,
-        name: playerName,
-        rating: playerRating,
-        avatarId,
-      });
+      const res = await joinOnlineRoomAsync(
+        room,
+        {
+          id: playerId,
+          name: playerName,
+          rating: playerRating,
+          avatarId,
+        },
+        passwordInput
+      );
       if (!res.ok) {
         setSyncMessage(`Could not join table: ${res.error}`);
         return;
       }
       setOnlineRooms((prev) => prev.map((r) => (r.id === res.room.id ? res.room : r)));
-      enterRoomAsMatch(res.room, playerId);
+      enterRoomAsMatch(res.room, playerId, false);
     },
     [account, playerId, playerName, playerRating, avatarId, enterRoomAsMatch]
   );
@@ -408,6 +657,37 @@ export function App() {
     await closeOnlineRoomAsync(room);
     setOnlineRooms((prev) => prev.filter((r) => r.id !== room.id));
   }, []);
+
+  const handleRequestRematchRoom = useCallback(
+    async (match: ActiveTournamentMatch): Promise<string | null> => {
+      const res = await createOnlineRoomAsync({
+        hostId: playerId,
+        hostName: playerName,
+        hostRating: playerRating,
+        hostAvatarId: avatarId,
+        hostSide: opponentOf(match.humanSide),
+        minutes: match.minutes,
+        increment: match.increment,
+      });
+      if (!res.ok) return null;
+      rematchHostRoomIdRef.current = res.room.id;
+      setOnlineRooms((prev) => [res.room, ...prev.filter((r) => r.id !== res.room.id)]);
+      return res.room.id;
+    },
+    [playerId, playerName, playerRating, avatarId]
+  );
+
+  const handleAcceptRematchRoom = useCallback(
+    async (roomId: string) => {
+      const room = await fetchOnlineRoomByIdAsync(roomId);
+      if (!room) {
+        setSyncMessage('Rematch room is no longer available.');
+        return;
+      }
+      await handleJoinOnlineRoom(room);
+    },
+    [handleJoinOnlineRoom]
+  );
 
   const handleChangeGuestName = useCallback((name: string) => {
     setGuestName(name);
@@ -427,14 +707,52 @@ export function App() {
     (
       record: Omit<MatchRecord, 'id' | 'dateIso'>,
       opponentRating: number,
-      tournamentMeta?: { tournamentId: string; pairingId: string; winnerSide: 'red' | 'blue' | 'draw' }
+      tournamentMeta?: {
+        tournamentId: string;
+        pairingId: string;
+        winnerSide: 'red' | 'blue' | 'draw';
+      }
     ) => {
-      if (account) {
-        updateAccountAfterMatchAsync(account, opponentRating, record.outcome)
-          .then((updated) => setAccount(updated))
-          .catch(() => {});
+      const matchId = `m-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      const dateIso = new Date().toISOString();
+
+      // Ranked Online Human stats & Elo are kept strictly separate from Practice AI
+      if (record.mode === 'online') {
+        if (account) {
+          updateAccountAfterMatchAsync(account, opponentRating, record.outcome)
+            .then((updated) => setAccount(updated))
+            .catch(() => {});
+
+          saveMatchRecordCloudAsync(account.id, {
+            id: matchId,
+            dateIso,
+            opponent: record.opponent,
+            opponentRating,
+            mode: record.mode,
+            outcome: record.outcome,
+            reason: record.reason,
+            movesCount: record.movesCount,
+            playerSide: record.playerSide,
+            pgnMoves: record.pgnMoves,
+          }).catch(() => {});
+        } else {
+          setGuestStats((prev) => {
+            const next: GuestStats = {
+              gamesPlayed: prev.gamesPlayed + 1,
+              wins: prev.wins + (record.outcome === 'win' ? 1 : 0),
+              draws: prev.draws + (record.outcome === 'draw' ? 1 : 0),
+              losses: prev.losses + (record.outcome === 'loss' ? 1 : 0),
+            };
+            try {
+              localStorage.setItem('eos_guest_stats', JSON.stringify(next));
+            } catch {
+              // ignore
+            }
+            return next;
+          });
+        }
       } else {
-        setGuestStats((prev) => {
+        setAiStats((prev) => {
           const next: GuestStats = {
             gamesPlayed: prev.gamesPlayed + 1,
             wins: prev.wins + (record.outcome === 'win' ? 1 : 0),
@@ -442,7 +760,7 @@ export function App() {
             losses: prev.losses + (record.outcome === 'loss' ? 1 : 0),
           };
           try {
-            localStorage.setItem('eos_guest_stats', JSON.stringify(next));
+            localStorage.setItem('eos_ai_stats', JSON.stringify(next));
           } catch {
             // ignore
           }
@@ -472,12 +790,14 @@ export function App() {
       setMatchHistory((prev) => {
         const entry: MatchRecord = {
           ...record,
-          id: `${Date.now()}`,
-          dateIso: new Date().toISOString(),
+          id: matchId,
+          dateIso,
         };
         const next = [entry, ...prev].slice(0, 20);
         try {
-          localStorage.setItem('eos_match_history', JSON.stringify(next));
+          // Strip bulky full-board snapshot arrays before serializing to localStorage
+          const lite = next.map(({ reviewSnapshots: _r, ...rest }) => rest);
+          localStorage.setItem('eos_match_history', JSON.stringify(lite));
         } catch {
           // ignore
         }
@@ -490,9 +810,11 @@ export function App() {
   const handleResetStats = useCallback(() => {
     const empty: GuestStats = { gamesPlayed: 0, wins: 0, draws: 0, losses: 0 };
     setGuestStats(empty);
+    setAiStats(empty);
     setMatchHistory([]);
     try {
       localStorage.setItem('eos_guest_stats', JSON.stringify(empty));
+      localStorage.setItem('eos_ai_stats', JSON.stringify(empty));
       localStorage.setItem('eos_match_history', JSON.stringify([]));
     } catch {
       // ignore
@@ -508,7 +830,7 @@ export function App() {
   ] as const;
 
   return (
-    <div className="eos-shell">
+    <div className={`eos-shell${focusMode && page === 'play' ? ' eos-focus-mode' : ''}`}>
       {/* Desktop / Laptop Left Sidebar Rail */}
       <aside className="eos-sidebar" aria-label="Sidebar navigation">
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
@@ -527,10 +849,25 @@ export function App() {
           >
             <EosEmblem size={34} />
             <div>
-              <div style={{ fontWeight: 900, fontSize: '1.02rem', letterSpacing: '0.03em', lineHeight: 1.05 }}>
+              <div
+                style={{
+                  fontWeight: 900,
+                  fontSize: '1.02rem',
+                  letterSpacing: '0.03em',
+                  lineHeight: 1.05,
+                }}
+              >
                 EOS
               </div>
-              <div className="mono" style={{ fontSize: '0.6rem', color: 'var(--text-muted)', fontWeight: 700, letterSpacing: '0.08em' }}>
+              <div
+                className="mono"
+                style={{
+                  fontSize: '0.6rem',
+                  color: 'var(--text-muted)',
+                  fontWeight: 700,
+                  letterSpacing: '0.08em',
+                }}
+              >
                 PHILIPPINE CHESS
               </div>
             </div>
@@ -550,7 +887,15 @@ export function App() {
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
               <Search size={13} /> Quick Jump
             </span>
-            <span className="mono" style={{ fontSize: '0.68rem', padding: '1px 5px', borderRadius: '5px', background: 'var(--bg-card)' }}>
+            <span
+              className="mono"
+              style={{
+                fontSize: '0.68rem',
+                padding: '1px 5px',
+                borderRadius: '5px',
+                background: 'var(--bg-card)',
+              }}
+            >
               ⌘K
             </span>
           </button>
@@ -577,7 +922,13 @@ export function App() {
                     borderLeft: active ? '3px solid var(--accent)' : '3px solid transparent',
                   }}
                 >
-                  <span style={{ color: active ? 'var(--accent)' : 'var(--text-muted)', display: 'grid', placeItems: 'center' }}>
+                  <span
+                    style={{
+                      color: active ? 'var(--accent)' : 'var(--text-muted)',
+                      display: 'grid',
+                      placeItems: 'center',
+                    }}
+                  >
                     {item.icon}
                   </span>
                   {item.label}
@@ -588,10 +939,49 @@ export function App() {
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          {installPromptEvent && (
+            <button
+              onClick={async () => {
+                await installPromptEvent.prompt();
+                setInstallPromptEvent(null);
+              }}
+              className="eos-pill-btn"
+              style={{
+                width: '100%',
+                justifyContent: 'flex-start',
+                padding: '8px 11px',
+                fontSize: '0.78rem',
+                color: 'var(--emerald-bright)',
+                borderColor: 'rgba(16,185,129,0.45)',
+              }}
+            >
+              <Download size={14} /> Install EOS App
+            </button>
+          )}
+
+          <button
+            onClick={() => setSkinModalOpen(true)}
+            className="eos-pill-btn"
+            style={{
+              width: '100%',
+              justifyContent: 'flex-start',
+              padding: '8px 11px',
+              fontSize: '0.8rem',
+            }}
+          >
+            <Palette size={14} color="var(--accent-bright)" />
+            <span>Board & Sound</span>
+          </button>
+
           <button
             onClick={() => setThemeModalOpen(true)}
             className="eos-pill-btn"
-            style={{ width: '100%', justifyContent: 'flex-start', padding: '8px 11px', fontSize: '0.8rem' }}
+            style={{
+              width: '100%',
+              justifyContent: 'flex-start',
+              padding: '8px 11px',
+              fontSize: '0.8rem',
+            }}
           >
             {theme === 'light' ? (
               <Sun size={14} color="var(--gold)" />
@@ -600,12 +990,15 @@ export function App() {
             ) : (
               <Moon size={14} color="var(--gold)" />
             )}
-            <span style={{ textTransform: 'capitalize' }}>Theme: {theme}</span>
+            <span style={{ textTransform: 'capitalize' }}>UI: {theme}</span>
           </button>
 
           {isGuest ? (
             <button
-              onClick={() => setAuthModalOpen(true)}
+              onClick={() => {
+                setAuthInitialTab('login');
+                setAuthModalOpen(true);
+              }}
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -626,7 +1019,12 @@ export function App() {
             <button
               onClick={handleLogout}
               className="eos-pill-btn"
-              style={{ width: '100%', justifyContent: 'flex-start', padding: '8px 11px', fontSize: '0.8rem' }}
+              style={{
+                width: '100%',
+                justifyContent: 'flex-start',
+                padding: '8px 11px',
+                fontSize: '0.8rem',
+              }}
             >
               <LogOut size={14} /> Log out
             </button>
@@ -646,13 +1044,28 @@ export function App() {
               textAlign: 'left',
             }}
           >
-            <UserAvatarBadge name={playerName} avatarId={avatarId} isGuest={isGuest} size={28} />
+            <UserAvatarBadge
+              name={playerName}
+              avatarId={avatarId}
+              isGuest={isGuest}
+              size={28}
+            />
             <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: '0.8rem', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              <div
+                style={{
+                  fontSize: '0.8rem',
+                  fontWeight: 700,
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                }}
+              >
                 {playerName}
               </div>
               <div className="mono" style={{ fontSize: '0.67rem', color: 'var(--text-muted)' }}>
-                {isGuest ? `${activeStats.wins}W · ${activeStats.losses}L` : `${playerRating} Elo`}
+                {isGuest
+                  ? `${aiStats.wins}W AI · ${rankedStats.wins}W Online`
+                  : `${playerRating} Elo`}
               </div>
             </div>
           </button>
@@ -681,24 +1094,31 @@ export function App() {
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
             <button
-              onClick={() => setCmdOpen(true)}
-              aria-label="Quick Jump"
+              onClick={() => setSkinModalOpen(true)}
+              aria-label="Board themes and sound"
               className="eos-pill-btn"
               style={{ padding: '6px 9px', fontSize: '0.74rem' }}
             >
-              <Search size={14} color="var(--text-muted)" />
+              <Palette size={14} color="var(--accent-bright)" />
             </button>
             <button
               onClick={() => setThemeModalOpen(true)}
-              aria-label="Choose theme"
+              aria-label="Choose UI theme"
               className="eos-pill-btn"
               style={{ padding: '6px 9px', fontSize: '0.74rem' }}
             >
-              {theme === 'light' ? <Sun size={14} color="var(--gold)" /> : <Moon size={14} color="var(--gold)" />}
+              {theme === 'light' ? (
+                <Sun size={14} color="var(--gold)" />
+              ) : (
+                <Moon size={14} color="var(--gold)" />
+              )}
             </button>
             {isGuest ? (
               <button
-                onClick={() => setAuthModalOpen(true)}
+                onClick={() => {
+                  setAuthInitialTab('login');
+                  setAuthModalOpen(true);
+                }}
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -720,7 +1140,12 @@ export function App() {
                 className="eos-pill-btn"
                 style={{ padding: '4px 9px', fontSize: '0.74rem' }}
               >
-                <UserAvatarBadge name={playerName} avatarId={avatarId} isGuest={false} size={20} />
+                <UserAvatarBadge
+                  name={playerName}
+                  avatarId={avatarId}
+                  isGuest={false}
+                  size={20}
+                />
                 <span>{playerName}</span>
               </button>
             )}
@@ -728,137 +1153,175 @@ export function App() {
         </header>
 
         <main style={{ flex: 1 }}>
-          {page === 'home' && (
-            <HomeView
-              playerId={playerId}
-              playerName={playerName}
-              isGuest={isGuest}
-              playerRating={playerRating}
-              onChangeGuestName={handleChangeGuestName}
-              stats={activeStats}
-              selectedBotId={selectedBotId}
-              onSelectBotId={setSelectedBotId}
-              kristelLevel={kristelLevel}
-              onSelectKristelLevel={setKristelLevel}
-              pieceStyle={pieceStyle}
-              onChangePieceStyle={setPieceStyle}
-              onlineRooms={onlineRooms}
-              tournaments={tournaments}
-              onOpenOnlineLobby={(tab = 'rooms') => {
-                setOnlineLobbyTab(tab);
-                setPage('tournaments');
-              }}
-              onQuickHostOnline={(min, inc) => handleHostOnlineRoom(min, inc, 'red')}
-              onJoinOnlineRoom={handleJoinOnlineRoom}
-              onPlayVsBot={() => {
-                setActiveTournamentMatch(null);
-                setQuickLaunchConfig(null);
-                setPlayMode('bot');
-                setPage('play');
-              }}
-              onPlayPassAndPlay={() => {
-                setActiveTournamentMatch(null);
-                setQuickLaunchConfig(null);
-                setPlayMode('local');
-                setPage('play');
-              }}
-              onOpenLearn={() => setPage('learn')}
-              onOpenProfile={() => setPage('stats')}
-              onOpenAuth={() => setAuthModalOpen(true)}
-            />
-          )}
+          <Suspense fallback={<PageLoader />}>
+            {page === 'home' && (
+              <HomeView
+                playerId={playerId}
+                playerName={playerName}
+                isGuest={isGuest}
+                playerRating={playerRating}
+                onChangeGuestName={handleChangeGuestName}
+                stats={rankedStats}
+                selectedBotId={selectedBotId}
+                onSelectBotId={setSelectedBotId}
+                kristelLevel={kristelLevel}
+                onSelectKristelLevel={setKristelLevel}
+                pieceStyle={pieceStyle}
+                boardSkin={boardSkin}
+                onChangePieceStyle={setPieceStyle}
+                onOpenBoardSkins={() => setSkinModalOpen(true)}
+                onlineRooms={onlineRooms}
+                tournaments={tournaments}
+                onOpenOnlineLobby={(tab = 'rooms') => {
+                  setOnlineLobbyTab(tab);
+                  setPage('tournaments');
+                }}
+                onQuickHostOnline={(min, inc) => handleHostOnlineRoom(min, inc, 'red')}
+                onJoinOnlineRoom={(room) => handleJoinOnlineRoom(room)}
+                onPlayVsBot={() => {
+                  setActiveTournamentMatch(null);
+                  setQuickLaunchConfig(null);
+                  setPlayMode('bot');
+                  setPage('play');
+                }}
+                onPlayPassAndPlay={() => {
+                  setActiveTournamentMatch(null);
+                  setQuickLaunchConfig(null);
+                  setPlayMode('local');
+                  setPage('play');
+                }}
+                onOpenLearn={() => setPage('learn')}
+                onOpenProfile={() => setPage('stats')}
+                onOpenAuth={() => {
+                  setAuthInitialTab('login');
+                  setAuthModalOpen(true);
+                }}
+              />
+            )}
 
-          {page === 'play' && (
-            <PlayView
-              playerId={playerId}
-              playerName={playerName}
-              playerRating={playerRating}
-              isGuest={isGuest}
-              avatarId={avatarId}
-              selectedBotId={selectedBotId}
-              onChangeBotId={setSelectedBotId}
-              kristelLevel={kristelLevel}
-              onChangeKristelLevel={setKristelLevel}
-              pieceStyle={pieceStyle}
-              onChangePieceStyle={setPieceStyle}
-              initialMode={playMode}
-              quickLaunchConfig={quickLaunchConfig}
-              activeTournamentMatch={activeTournamentMatch}
-              onOpenOnlineLobby={() => {
-                setActiveTournamentMatch(null);
-                setOnlineLobbyTab('rooms');
-                setPage('tournaments');
-              }}
-              onReturnToTournament={() => {
-                setActiveTournamentMatch(null);
-                setPage('tournaments');
-              }}
-              onRecordResult={handleRecordResult}
-            />
-          )}
+            {page === 'play' && (
+              <PlayView
+                playerId={playerId}
+                playerName={playerName}
+                playerRating={playerRating}
+                isGuest={isGuest}
+                avatarId={avatarId}
+                selectedBotId={selectedBotId}
+                onChangeBotId={setSelectedBotId}
+                kristelLevel={kristelLevel}
+                onChangeKristelLevel={setKristelLevel}
+                pieceStyle={pieceStyle}
+                boardSkin={boardSkin}
+                focusMode={focusMode}
+                onToggleFocusMode={() => setFocusMode((f) => !f)}
+                onOpenBoardSkins={() => setSkinModalOpen(true)}
+                onChangePieceStyle={setPieceStyle}
+                initialMode={playMode}
+                quickLaunchConfig={quickLaunchConfig}
+                activeTournamentMatch={activeTournamentMatch}
+                onOpenOnlineLobby={() => {
+                  setActiveTournamentMatch(null);
+                  setOnlineLobbyTab('rooms');
+                  setPage('tournaments');
+                }}
+                onReturnToTournament={() => {
+                  setActiveTournamentMatch(null);
+                  setPage('tournaments');
+                }}
+                onInspectPlayer={(name) => setInspectedPlayerKey(name)}
+                onOpenReview={(title, snapshots) => setReviewModal({ title, snapshots })}
+                onRequestRematchRoom={handleRequestRematchRoom}
+                onAcceptRematchRoom={handleAcceptRematchRoom}
+                onRecordResult={handleRecordResult}
+              />
+            )}
 
-          {page === 'tournaments' && (
-            <TournamentsView
-              playerId={playerId}
-              playerName={playerName}
-              playerRating={playerRating}
-              avatarId={avatarId}
-              isGuest={isGuest}
-              initialTab={onlineLobbyTab}
-              onlineRooms={onlineRooms}
-              tournaments={tournaments}
-              unsyncedLocalCount={unsyncedLocalCount}
-              syncMessage={syncMessage}
-              onSyncLocalToCloud={handleSyncLocalTournaments}
-              onHostOnlineRoom={handleHostOnlineRoom}
-              onJoinOnlineRoom={handleJoinOnlineRoom}
-              onEnterOnlineRoom={(room) => enterRoomAsMatch(room, playerId)}
-              onCancelOnlineRoom={handleCancelOnlineRoom}
-              onUpdateTournament={handleUpdateTournament}
-              onStartTournamentMatch={(match) => {
-                if (match.opponentBotId) setSelectedBotId(match.opponentBotId);
-                setActiveTournamentMatch(match);
-                setPlayMode(match.opponentBotId ? 'bot' : 'online');
-                setPage('play');
-              }}
-              onOpenAuth={() => setAuthModalOpen(true)}
-            />
-          )}
+            {page === 'tournaments' && (
+              <TournamentsView
+                playerId={playerId}
+                playerName={playerName}
+                playerRating={playerRating}
+                avatarId={avatarId}
+                isGuest={isGuest}
+                initialTab={onlineLobbyTab}
+                initialTournamentId={deepLinkedTourneyId}
+                onlineRooms={onlineRooms}
+                tournaments={tournaments}
+                unsyncedLocalCount={unsyncedLocalCount}
+                syncMessage={syncMessage}
+                onSyncLocalToCloud={handleSyncLocalTournaments}
+                onHostOnlineRoom={handleHostOnlineRoom}
+                onJoinOnlineRoom={handleJoinOnlineRoom}
+                onEnterOnlineRoom={(room) => enterRoomAsMatch(room, playerId, false)}
+                onSpectateOnlineRoom={(room) => enterRoomAsMatch(room, playerId, true)}
+                onCancelOnlineRoom={handleCancelOnlineRoom}
+                onUpdateTournament={handleUpdateTournament}
+                onDeleteTournament={handleDeleteTournament}
+                onInspectPlayer={(name) => setInspectedPlayerKey(name)}
+                onStartTournamentMatch={(match) => {
+                  if (match.opponentBotId) setSelectedBotId(match.opponentBotId);
+                  setActiveTournamentMatch(match);
+                  setPlayMode(match.opponentBotId && !match.spectatorMode ? 'bot' : 'online');
+                  setPage('play');
+                }}
+                onOpenAuth={() => {
+                  setAuthInitialTab('login');
+                  setAuthModalOpen(true);
+                }}
+              />
+            )}
 
-          {page === 'learn' && (
-            <LearnView
-              pieceStyle={pieceStyle}
-              onStartPlay={() => {
-                setActiveTournamentMatch(null);
-                setOnlineLobbyTab('rooms');
-                setPage('tournaments');
-              }}
-            />
-          )}
+            {page === 'learn' && (
+              <LearnView
+                pieceStyle={pieceStyle}
+                boardSkin={boardSkin}
+                onStartPlay={() => {
+                  setActiveTournamentMatch(null);
+                  setOnlineLobbyTab('rooms');
+                  setPage('tournaments');
+                }}
+              />
+            )}
 
-          {page === 'stats' && (
-            <StatsView
-              playerName={playerName}
-              playerRating={playerRating}
-              isGuest={isGuest}
-              avatarId={avatarId}
-              stats={activeStats}
-              matchHistory={matchHistory}
-              selectedBotId={selectedBotId}
-              onPlayOnline={() => {
-                setOnlineLobbyTab('rooms');
-                setPage('tournaments');
-              }}
-              onPlayVsBot={() => {
-                setActiveTournamentMatch(null);
-                setPlayMode('bot');
-                setPage('play');
-              }}
-              onOpenAuth={() => setAuthModalOpen(true)}
-              onLogout={handleLogout}
-              onResetStats={handleResetStats}
-            />
-          )}
+            {page === 'stats' && (
+              <StatsView
+                account={account}
+                playerName={playerName}
+                playerRating={playerRating}
+                isGuest={isGuest}
+                avatarId={avatarId}
+                stats={rankedStats}
+                aiStats={aiStats}
+                matchHistory={matchHistory}
+                selectedBotId={selectedBotId}
+                onAccountUpdated={setAccount}
+                onInspectPlayer={(name) => setInspectedPlayerKey(name)}
+                onReviewMatch={(rec) => {
+                  if (rec.reviewSnapshots && rec.reviewSnapshots.length > 0) {
+                    setReviewModal({
+                      title: `vs ${rec.opponent}`,
+                      snapshots: rec.reviewSnapshots,
+                    });
+                  }
+                }}
+                onPlayOnline={() => {
+                  setOnlineLobbyTab('rooms');
+                  setPage('tournaments');
+                }}
+                onPlayVsBot={() => {
+                  setActiveTournamentMatch(null);
+                  setPlayMode('bot');
+                  setPage('play');
+                }}
+                onOpenAuth={() => {
+                  setAuthInitialTab('login');
+                  setAuthModalOpen(true);
+                }}
+                onLogout={handleLogout}
+                onResetStats={handleResetStats}
+              />
+            )}
+          </Suspense>
         </main>
 
         {/* Phone Sticky 5-Tab Bottom Navigation Bar */}
@@ -904,7 +1367,10 @@ export function App() {
           setPage('play');
         }}
         onOpenTheme={() => setThemeModalOpen(true)}
-        onOpenAuth={() => setAuthModalOpen(true)}
+        onOpenAuth={() => {
+          setAuthInitialTab('login');
+          setAuthModalOpen(true);
+        }}
         pieceStyle={pieceStyle}
         onTogglePieceStyle={() =>
           setPieceStyle((s) => (s === 'figurine' ? 'disc' : 'figurine'))
@@ -914,6 +1380,7 @@ export function App() {
       {/* Auth Modal */}
       {authModalOpen && (
         <AuthModal
+          initialTab={authInitialTab}
           onClose={() => setAuthModalOpen(false)}
           onAuthenticated={(acc) => {
             setAccount(acc);
@@ -925,6 +1392,39 @@ export function App() {
           }}
         />
       )}
+
+      {/* Lazy Modals */}
+      <Suspense fallback={null}>
+        {skinModalOpen && (
+          <BoardSkinModal
+            open={skinModalOpen}
+            boardSkin={boardSkin}
+            soundPack={soundPack}
+            pieceStyle={pieceStyle}
+            onSelectBoardSkin={handleSelectBoardSkin}
+            onSelectSoundPack={handleSelectSoundPack}
+            onClose={() => setSkinModalOpen(false)}
+          />
+        )}
+
+        {inspectedPlayerKey && (
+          <PlayerProfileModal
+            playerKey={inspectedPlayerKey}
+            onClose={() => setInspectedPlayerKey(null)}
+          />
+        )}
+
+        {reviewModal && (
+          <PostGameReviewModal
+            open={Boolean(reviewModal)}
+            title={reviewModal.title}
+            snapshots={reviewModal.snapshots}
+            pieceStyle={pieceStyle}
+            boardSkin={boardSkin}
+            onClose={() => setReviewModal(null)}
+          />
+        )}
+      </Suspense>
 
       {/* Theme Modal */}
       {themeModalOpen && (
@@ -955,8 +1455,15 @@ export function App() {
               boxShadow: 'var(--shadow)',
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
-              <h3 style={{ margin: 0, fontSize: '1.08rem', fontWeight: 800 }}>Theme</h3>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: '14px',
+              }}
+            >
+              <h3 style={{ margin: 0, fontSize: '1.08rem', fontWeight: 800 }}>App Theme</h3>
               <button
                 onClick={() => setThemeModalOpen(false)}
                 aria-label="Close theme modal"
@@ -992,14 +1499,18 @@ export function App() {
                       textAlign: 'left',
                       padding: '12px 14px',
                       borderRadius: '12px',
-                      border: selected ? '1.5px solid var(--gold)' : '1px solid var(--border)',
+                      border: selected
+                        ? '1.5px solid var(--gold)'
+                        : '1px solid var(--border)',
                       background: selected ? 'var(--bg-card-hover)' : 'var(--bg-elev)',
                       color: 'var(--text)',
                     }}
                   >
                     <div>
                       <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>{opt.label}</div>
-                      <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>{opt.desc}</div>
+                      <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                        {opt.desc}
+                      </div>
                     </div>
                     <div style={{ display: 'flex', gap: '4px' }}>
                       {opt.swatches.map((hex, i) => (

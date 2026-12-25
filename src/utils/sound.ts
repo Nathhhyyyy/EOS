@@ -1,3 +1,37 @@
+export type SoundPackId = 'wood' | 'tournament' | 'chime';
+
+export const SOUND_PACKS: { id: SoundPackId; name: string; desc: string }[] = [
+  { id: 'wood', name: 'Classic Wood', desc: 'Warm tabletop wood clacks' },
+  { id: 'tournament', name: 'Pro Clock', desc: 'Snappy tournament taps' },
+  { id: 'chime', name: 'Crystal Chime', desc: 'Soft harmonic bell tones' },
+];
+
+const SOUND_PACK_KEY = 'eos_sound_pack';
+let currentSoundPack: SoundPackId = (() => {
+  try {
+    const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(SOUND_PACK_KEY) : null;
+    if (saved === 'wood' || saved === 'tournament' || saved === 'chime') return saved;
+  } catch {
+    // ignore
+  }
+  return 'wood';
+})();
+
+export function getSoundPack(): SoundPackId {
+  return currentSoundPack;
+}
+
+export function setSoundPack(pack: SoundPackId) {
+  currentSoundPack = pack;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(SOUND_PACK_KEY, pack);
+    }
+  } catch {
+    // ignore
+  }
+}
+
 let audioCtx: AudioContext | null = null;
 
 function getCtx(): AudioContext | null {
@@ -25,7 +59,6 @@ function haptic(pattern: number | number[]) {
   }
 }
 
-/** ±6% organic pitch jitter prevents ear fatigue across long matches */
 function jitter(base: number, amount = 0.06): number {
   return base * (1 + (Math.random() * 2 - 1) * amount);
 }
@@ -85,33 +118,57 @@ function tone(
   osc.stop(now + duration + 0.01);
 }
 
-/** Crisp wooden pick-up click when selecting a piece */
 export function playSelectSound(muted: boolean) {
   haptic(6);
   if (muted) return;
+  if (currentSoundPack === 'chime') {
+    tone(jitter(740), 0.06, 'sine', 0.055, 880);
+    return;
+  }
+  if (currentSoundPack === 'tournament') {
+    playNoiseBurst(0.018, 1900, 0.09);
+    tone(jitter(480), 0.025, 'square', 0.025, 320);
+    return;
+  }
   playNoiseBurst(0.028, 1200, 0.08);
   tone(jitter(320), 0.035, 'sine', 0.05, 420);
 }
 
-/** Weighted tabletop clack with organic pitch variation */
 export function playMoveSound(muted: boolean, isAdvance = false) {
   haptic(12);
   if (muted) return;
+  if (currentSoundPack === 'chime') {
+    tone(jitter(isAdvance ? 587.33 : 523.25), 0.14, 'sine', 0.08, isAdvance ? 659.25 : 587.33);
+    return;
+  }
+  if (currentSoundPack === 'tournament') {
+    playNoiseBurst(0.032, isAdvance ? 1600 : 1300, 0.16);
+    tone(jitter(isAdvance ? 290 : 240), 0.05, 'triangle', 0.14, 110);
+    return;
+  }
   playNoiseBurst(0.045, isAdvance ? 950 : 720, 0.14);
   tone(jitter(isAdvance ? 225 : 185), 0.085, 'triangle', 0.16, 88);
   tone(jitter(isAdvance ? 440 : 360), 0.04, 'sine', 0.06, 190);
 }
 
-/** Punchy layered capture impact + harmonic ring */
 export function playCaptureSound(muted: boolean) {
   haptic([16, 22, 16]);
   if (muted) return;
+  if (currentSoundPack === 'chime') {
+    tone(jitter(880), 0.12, 'triangle', 0.09, 440);
+    tone(jitter(1174), 0.16, 'sine', 0.07, 587, 0.03);
+    return;
+  }
+  if (currentSoundPack === 'tournament') {
+    playNoiseBurst(0.05, 2100, 0.22);
+    tone(jitter(360), 0.09, 'triangle', 0.2, 110);
+    return;
+  }
   playNoiseBurst(0.065, 1650, 0.22);
   tone(jitter(310), 0.12, 'triangle', 0.2, 95);
   tone(jitter(620), 0.09, 'sine', 0.11, 240);
 }
 
-/** Subtle suspense pulse when a Supremo is threatened */
 export function playDangerSound(muted: boolean) {
   haptic([24, 30, 24]);
   if (muted) return;
@@ -119,7 +176,13 @@ export function playDangerSound(muted: boolean) {
   tone(293.66, 0.18, 'sine', 0.07, 220, 0.05);
 }
 
-/** Triumphant rising triad on win */
+export function playNotifyPing(muted: boolean) {
+  haptic([12, 18]);
+  if (muted) return;
+  tone(659.25, 0.12, 'sine', 0.09);
+  tone(880, 0.18, 'sine', 0.09, undefined, 0.08);
+}
+
 export function playVictorySound(muted: boolean) {
   haptic([20, 30, 35]);
   if (muted) return;
@@ -129,7 +192,6 @@ export function playVictorySound(muted: boolean) {
   tone(783.99, 0.36, 'sine', 0.14, undefined, 0.27);
 }
 
-/** Reflective cadence on defeat or draw */
 export function playEndSound(muted: boolean, won?: boolean) {
   if (won === true) {
     playVictorySound(muted);

@@ -1,9 +1,29 @@
-import React from 'react';
-import { LogIn, LogOut, Smartphone, Trophy } from 'lucide-react';
-import { getRankForRating, RANK_LADDER } from '../engine/auth';
+import React, { useState } from 'react';
+import {
+  Bot,
+  Edit3,
+  KeyRound,
+  LogIn,
+  LogOut,
+  Play,
+  Save,
+  Smartphone,
+  Trophy,
+} from 'lucide-react';
+import {
+  getRankForRating,
+  RANK_LADDER,
+  updatePasswordAsync,
+  updateProfileAsync,
+  UserAccount,
+} from '../engine/auth';
 import { BotId, getBotById } from '../engine/bots';
-import { UserAvatarBadge } from './BotAvatar';
+import { GameSnapshot } from '../engine/eos';
+import { isOnlineConfigured } from '../lib/supabase';
+import { COUNTRIES } from './AuthModal';
+import { USER_AVATAR_COUNT, UserAvatarBadge } from './BotAvatar';
 import { GuestStats } from './HomeView';
+import { LeaderboardPanel } from './LeaderboardPanel';
 
 export interface MatchRecord {
   id: string;
@@ -14,16 +34,23 @@ export interface MatchRecord {
   reason: string;
   movesCount: number;
   playerSide: 'red' | 'blue';
+  pgnMoves?: string[];
+  reviewSnapshots?: GameSnapshot[];
 }
 
 interface StatsViewProps {
+  account: UserAccount | null;
   playerName: string;
   playerRating: number;
   isGuest: boolean;
   avatarId: number;
   stats: GuestStats;
+  aiStats: GuestStats;
   matchHistory: MatchRecord[];
   selectedBotId: BotId;
+  onAccountUpdated: (account: UserAccount) => void;
+  onInspectPlayer: (usernameOrId: string) => void;
+  onReviewMatch: (record: MatchRecord) => void;
   onPlayOnline: () => void;
   onPlayVsBot: () => void;
   onOpenAuth: () => void;
@@ -32,26 +59,74 @@ interface StatsViewProps {
 }
 
 export const StatsView: React.FC<StatsViewProps> = ({
+  account,
   playerName,
   playerRating,
   isGuest,
   avatarId,
   stats,
+  aiStats,
   matchHistory,
   selectedBotId,
+  onAccountUpdated,
+  onInspectPlayer,
+  onReviewMatch,
   onPlayOnline,
   onPlayVsBot,
   onOpenAuth,
   onLogout,
   onResetStats,
 }) => {
+  const [editing, setEditing] = useState(false);
+  const [firstName, setFirstName] = useState(account?.firstName ?? '');
+  const [lastName, setLastName] = useState(account?.lastName ?? '');
+  const [country, setCountry] = useState(account?.country ?? 'Philippines');
+  const [editAvatar, setEditAvatar] = useState(account?.avatarId ?? avatarId);
+  const [newPassword, setNewPassword] = useState('');
+  const [profileMsg, setProfileMsg] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
   const winRate =
     stats.gamesPlayed > 0 ? Math.round((stats.wins / stats.gamesPlayed) * 100) : 0;
+  const aiWinRate =
+    aiStats.gamesPlayed > 0 ? Math.round((aiStats.wins / aiStats.gamesPlayed) * 100) : 0;
   const activeBot = getBotById(selectedBotId);
   const rank = getRankForRating(playerRating);
 
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!account) return;
+    setSaving(true);
+    setProfileMsg(null);
+    const res = await updateProfileAsync(account, {
+      firstName,
+      lastName,
+      country,
+      avatarId: editAvatar,
+    });
+    if (!res.ok) {
+      setSaving(false);
+      setProfileMsg(res.error);
+      return;
+    }
+    if (newPassword.trim()) {
+      const pwRes = await updatePasswordAsync(newPassword.trim());
+      if (!pwRes.ok) {
+        setSaving(false);
+        onAccountUpdated(res.account);
+        setProfileMsg(`Profile saved, but password error: ${pwRes.error}`);
+        return;
+      }
+    }
+    setSaving(false);
+    setNewPassword('');
+    onAccountUpdated(res.account);
+    setProfileMsg('Profile updated!');
+    setEditing(false);
+  };
+
   return (
-    <div style={{ maxWidth: '1040px', margin: '0 auto', padding: '20px 16px 40px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+    <div style={{ maxWidth: '1080px', margin: '0 auto', padding: '20px 16px 40px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <section
         className="eos-glass"
         style={{
@@ -69,8 +144,13 @@ export const StatsView: React.FC<StatsViewProps> = ({
           <div>
             <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 900 }}>{playerName}</h1>
             <div className="mono" style={{ fontSize: '0.78rem', color: 'var(--gold)', marginTop: '3px', fontWeight: 700 }}>
-              {isGuest ? 'Guest · Unrated' : `${rank.title} · ${playerRating} Elo`}
+              {isGuest ? 'Guest · Unrated' : `${rank.title} · ${playerRating} Online Elo`}
             </div>
+            {account?.country && (
+              <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                {account.firstName} {account.lastName} · {account.country}
+              </div>
+            )}
           </div>
         </div>
 
@@ -96,6 +176,22 @@ export const StatsView: React.FC<StatsViewProps> = ({
             Practice vs {activeBot.name}
           </button>
 
+          {account && (
+            <button
+              onClick={() => {
+                setFirstName(account.firstName);
+                setLastName(account.lastName);
+                setCountry(account.country);
+                setEditAvatar(account.avatarId);
+                setEditing((v) => !v);
+              }}
+              className="eos-pill-btn"
+              style={{ padding: '10px 13px', fontSize: '0.84rem' }}
+            >
+              <Edit3 size={14} /> Edit Profile
+            </button>
+          )}
+
           {isGuest ? (
             <button onClick={onOpenAuth} className="eos-pill-btn" style={{ padding: '10px 14px', fontSize: '0.84rem', color: 'var(--gold)' }}>
               <LogIn size={15} /> Log In / Sign Up
@@ -106,7 +202,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
             </button>
           )}
 
-          {isGuest && stats.gamesPlayed > 0 && (
+          {isGuest && (stats.gamesPlayed > 0 || aiStats.gamesPlayed > 0) && (
             <button onClick={onResetStats} className="eos-pill-btn" style={{ padding: '10px 14px', fontSize: '0.82rem' }}>
               Reset
             </button>
@@ -114,16 +210,108 @@ export const StatsView: React.FC<StatsViewProps> = ({
         </div>
       </section>
 
-      <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '12px' }}>
+      {profileMsg && (
+        <div className="eos-glass" style={{ borderRadius: '12px', padding: '10px 14px', fontSize: '0.84rem', color: 'var(--emerald-bright)' }}>
+          {profileMsg}
+        </div>
+      )}
+
+      {editing && account && (
+        <form
+          onSubmit={handleSaveProfile}
+          className="eos-glass"
+          style={{ borderRadius: '16px', padding: '18px', display: 'flex', flexDirection: 'column', gap: '12px' }}
+        >
+          <div style={{ fontWeight: 800, fontSize: '0.96rem' }}>Edit Account Profile</div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '10px' }}>
+            <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+              First Name
+              <input
+                value={firstName}
+                onChange={(e) => setFirstName(e.target.value)}
+                style={{ width: '100%', marginTop: '4px', padding: '8px 10px', borderRadius: '8px', border: '1px solid var(--border-strong)', background: 'var(--bg-elev)', color: 'var(--text)' }}
+              />
+            </label>
+            <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+              Last Name
+              <input
+                value={lastName}
+                onChange={(e) => setLastName(e.target.value)}
+                style={{ width: '100%', marginTop: '4px', padding: '8px 10px', borderRadius: '8px', border: '1px solid var(--border-strong)', background: 'var(--bg-elev)', color: 'var(--text)' }}
+              />
+            </label>
+            <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+              Country
+              <select
+                value={country}
+                onChange={(e) => setCountry(e.target.value)}
+                style={{ width: '100%', marginTop: '4px', padding: '8px 10px', borderRadius: '8px', border: '1px solid var(--border-strong)', background: 'var(--bg-elev)', color: 'var(--text)' }}
+              >
+                {COUNTRIES.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+            </label>
+            {isOnlineConfigured && (
+              <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                  <KeyRound size={12} /> New Password (optional)
+                </span>
+                <input
+                  type="password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Leave blank to keep"
+                  style={{ width: '100%', marginTop: '4px', padding: '8px 10px', borderRadius: '8px', border: '1px solid var(--border-strong)', background: 'var(--bg-elev)', color: 'var(--text)' }}
+                />
+              </label>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+              {Array.from({ length: USER_AVATAR_COUNT }).map((_, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() => setEditAvatar(i)}
+                  style={{
+                    padding: '2px',
+                    borderRadius: '10px',
+                    border: editAvatar === i ? '2px solid var(--gold)' : '2px solid transparent',
+                    background: 'transparent',
+                  }}
+                >
+                  <UserAvatarBadge name={playerName} avatarId={i} isGuest={false} size={30} />
+                </button>
+              ))}
+            </div>
+            <button
+              type="submit"
+              disabled={saving}
+              className="eos-cta-primary"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', borderRadius: '10px', padding: '9px 16px', fontWeight: 700, fontSize: '0.84rem' }}
+            >
+              <Save size={14} /> {saving ? 'Saving…' : 'Save Changes'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Ranked Online Stats vs Separate AI Practice Stats */}
+      <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '12px' }}>
         {[
-          { label: 'Played', value: stats.gamesPlayed },
-          { label: 'Wins', value: stats.wins },
-          { label: 'Win Rate', value: `${winRate}%` },
-          { label: 'Draws / Losses', value: `${stats.draws} / ${stats.losses}` },
+          { label: 'Online Ranked Games', value: stats.gamesPlayed, sub: `${winRate}% win rate` },
+          { label: 'Online W / D / L', value: `${stats.wins} / ${stats.draws} / ${stats.losses}`, sub: 'Affects Online Elo' },
+          { label: 'AI Sparring Games', value: aiStats.gamesPlayed, sub: `${aiWinRate}% vs Bots (Unrated)` },
+          { label: 'AI W / D / L', value: `${aiStats.wins} / ${aiStats.draws} / ${aiStats.losses}`, sub: 'Separate from Online Elo' },
         ].map((card) => (
-          <div key={card.label} className="eos-glass" style={{ borderRadius: '14px', padding: '16px' }}>
-            <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>{card.label}</div>
-            <div className="mono" style={{ fontSize: '1.45rem', fontWeight: 900, marginTop: '4px' }}>{card.value}</div>
+          <div key={card.label} className="eos-glass" style={{ borderRadius: '14px', padding: '15px' }}>
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '5px' }}>
+              {card.label.includes('AI') && <Bot size={12} />} {card.label}
+            </div>
+            <div className="mono" style={{ fontSize: '1.35rem', fontWeight: 900, marginTop: '4px' }}>{card.value}</div>
+            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '2px' }}>{card.sub}</div>
           </div>
         ))}
       </section>
@@ -136,7 +324,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
               No completed games yet.
             </p>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '360px', overflowY: 'auto' }}>
               {matchHistory.map((m) => (
                 <div
                   key={m.id}
@@ -144,6 +332,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
+                    gap: '8px',
                     padding: '9px 12px',
                     borderRadius: '10px',
                     background: 'var(--bg-elev)',
@@ -151,29 +340,45 @@ export const StatsView: React.FC<StatsViewProps> = ({
                   }}
                 >
                   <div>
-                    <div style={{ fontWeight: 700 }}>vs {m.opponent}</div>
+                    <div style={{ fontWeight: 700 }}>
+                      vs {m.opponent}{' '}
+                      <span className="mono" style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 500 }}>
+                        [{m.mode === 'online' ? 'Online' : m.mode === 'local' ? '2P' : 'AI'}]
+                      </span>
+                    </div>
                     <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
                       {m.reason} · {m.movesCount} plies
                     </div>
                   </div>
-                  <span
-                    className="mono"
-                    style={{
-                      fontSize: '0.72rem',
-                      fontWeight: 800,
-                      padding: '3px 8px',
-                      borderRadius: '6px',
-                      textTransform: 'uppercase',
-                      color:
-                        m.outcome === 'win'
-                          ? 'var(--emerald-bright)'
-                          : m.outcome === 'draw'
-                            ? 'var(--gold)'
-                            : '#fca5a5',
-                    }}
-                  >
-                    {m.outcome}
-                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    {m.reviewSnapshots && m.reviewSnapshots.length > 0 && (
+                      <button
+                        onClick={() => onReviewMatch(m)}
+                        className="eos-pill-btn"
+                        style={{ padding: '4px 9px', fontSize: '0.71rem' }}
+                      >
+                        <Play size={11} /> Review
+                      </button>
+                    )}
+                    <span
+                      className="mono"
+                      style={{
+                        fontSize: '0.72rem',
+                        fontWeight: 800,
+                        padding: '3px 8px',
+                        borderRadius: '6px',
+                        textTransform: 'uppercase',
+                        color:
+                          m.outcome === 'win'
+                            ? 'var(--emerald-bright)'
+                            : m.outcome === 'draw'
+                              ? 'var(--gold)'
+                              : '#fca5a5',
+                      }}
+                    >
+                      {m.outcome}
+                    </span>
+                  </div>
                 </div>
               ))}
             </div>
@@ -181,6 +386,8 @@ export const StatsView: React.FC<StatsViewProps> = ({
         </section>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <LeaderboardPanel currentUserId={account?.id} onInspectPlayer={onInspectPlayer} />
+
           <section className="eos-glass" style={{ borderRadius: '16px', padding: '18px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '7px', marginBottom: '10px' }}>
               <Trophy size={16} color="var(--gold)" />
@@ -215,10 +422,10 @@ export const StatsView: React.FC<StatsViewProps> = ({
           <section className="eos-glass" style={{ borderRadius: '16px', padding: '18px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
               <Smartphone size={16} color="var(--accent)" />
-              <h2 style={{ margin: 0, fontSize: '0.98rem', fontWeight: 800 }}>Android APK Ready</h2>
+              <h2 style={{ margin: 0, fontSize: '0.98rem', fontWeight: 800 }}>Mobile App &amp; Capacitor Ready</h2>
             </div>
             <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--text-muted)', lineHeight: 1.45 }}>
-              Wrap <code className="mono">dist/</code> with Capacitor when ready to generate an Android APK.
+              Configured with <code className="mono">capacitor.config.ts</code> and offline PWA caching.
             </p>
           </section>
         </div>

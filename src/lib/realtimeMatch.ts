@@ -1,6 +1,15 @@
 import { GameSnapshot, Side } from '../engine/eos';
 import { isOnlineConfigured, supabase } from './supabase';
 
+export interface ChatMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  side: Side | 'spectator';
+  text: string;
+  createdAt: string;
+}
+
 export type LiveMatchAction =
   | { type: 'sync' }
   | { type: 'draw_offer'; from: Side }
@@ -11,12 +20,18 @@ export type LiveMatchAction =
       from: Side;
       accepted: boolean;
       history?: GameSnapshot[];
-    };
+    }
+  | { type: 'chat_message'; message: ChatMessage }
+  | { type: 'rematch_offer'; from: Side }
+  | { type: 'rematch_accept'; newRoomId: string };
 
 export interface LiveMatchPayload {
   matchId: string;
   snapshot: GameSnapshot;
   clocksMs: { red: number; blue: number };
+  clocksAtTurnStart?: { red: number; blue: number };
+  turnStartedAt?: number | null;
+  chat?: ChatMessage[];
   senderClientId: string;
   seq?: number;
   action?: LiveMatchAction;
@@ -32,6 +47,12 @@ function extractPayload(raw: unknown, matchId: string): LiveMatchPayload | null 
       matchId: (obj.matchId as string) || matchId,
       snapshot: obj.snapshot as GameSnapshot,
       clocksMs: obj.clocksMs as { red: number; blue: number },
+      clocksAtTurnStart: obj.clocksAtTurnStart as { red: number; blue: number } | undefined,
+      turnStartedAt:
+        typeof obj.turnStartedAt === 'number' || obj.turnStartedAt === null
+          ? (obj.turnStartedAt as number | null)
+          : undefined,
+      chat: Array.isArray(obj.chat) ? (obj.chat as ChatMessage[]) : undefined,
       senderClientId: (obj.senderClientId as string) || '',
       seq: typeof obj.seq === 'number' ? obj.seq : undefined,
       action: obj.action as LiveMatchAction | undefined,
@@ -41,6 +62,18 @@ function extractPayload(raw: unknown, matchId: string): LiveMatchPayload | null 
 }
 
 const activeChannels = new Map<string, ReturnType<NonNullable<typeof supabase>['channel']>>();
+
+export async function hydrateMatchStateAsync(
+  matchId: string
+): Promise<LiveMatchPayload | null> {
+  if (!isOnlineConfigured || !supabase) return null;
+  const { data } = await supabase
+    .from('online_matches')
+    .select('state')
+    .eq('id', matchId)
+    .maybeSingle();
+  return extractPayload(data?.state, matchId);
+}
 
 export function subscribeToMatch(
   matchId: string,
@@ -69,17 +102,11 @@ export function subscribeToMatch(
 
   if (isOnlineConfigured && supabase) {
     const sb = supabase;
-    // Hydrate current persisted state if opponent already moved
     void (async () => {
       try {
-        const { data } = await sb
-          .from('online_matches')
-          .select('state')
-          .eq('id', matchId)
-          .maybeSingle();
-        const payload = extractPayload(data?.state, matchId);
-        if (payload && payload.snapshot.moves.length > 0) {
-          deliver(payload);
+        const hydrated = await hydrateMatchStateAsync(matchId);
+        if (hydrated && (hydrated.snapshot.moves.length > 0 || (hydrated.chat?.length ?? 0) > 0)) {
+          deliver(hydrated);
         }
       } catch {
         // ignore
@@ -110,6 +137,84 @@ export function subscribeToMatch(
 
   return () => {
     for (const fn of cleanups) fn();
+  };
+}
+
+export function subscribeToMatchPresence(
+  matchId: string,
+  user: { userId: string; name: string },
+  onOnlineUserIds: (ids: string[]) => void
+): () => void {
+  if (!isOnlineConfigured || !supabase) {
+    // Local multi-tab heartbeat fallback
+    const bc =
+      typeof BroadcastChannel !== 'undefined'
+        ? new BroadcastChannel(`eos-presence-${matchId}`)
+        : null;
+    const peers = new Map<string, number>([[user.userId, Date.now()]]);
+    const emit = () => {
+      const cutoff = Date.now() - 10000;
+      const alive: string[] = [];
+      for (const [id, ts] of peers.entries()) {
+        if (ts >= cutoff) alive.push(id);
+        else peers.delete(id);
+      }
+      onOnlineUserIds(alive);
+    };
+    if (bc) {
+      bc.onmessage = (ev) => {
+        const d = ev.data as { userId?: string } | undefined;
+        if (d?.userId) {
+          peers.set(d.userId, Date.now());
+          emit();
+        }
+      };
+      bc.postMessage({ userId: user.userId });
+    }
+    const timer = window.setInterval(() => {
+      peers.set(user.userId, Date.now());
+      bc?.postMessage({ userId: user.userId });
+      emit();
+    }, 3000);
+    emit();
+    return () => {
+      window.clearInterval(timer);
+      bc?.close();
+    };
+  }
+
+  const sb = supabase;
+  const channel = sb.channel(`presence:${matchId}`, {
+    config: { presence: { key: user.userId } },
+  });
+
+  const syncState = () => {
+    const state = channel.presenceState<{ userId?: string }>();
+    const ids = new Set<string>();
+    for (const [key, list] of Object.entries(state)) {
+      if (key) ids.add(key);
+      if (Array.isArray(list)) {
+        for (const item of list) {
+          if (item?.userId) ids.add(item.userId);
+        }
+      }
+    }
+    onOnlineUserIds(Array.from(ids));
+  };
+
+  channel
+    .on('presence', { event: 'sync' }, syncState)
+    .on('presence', { event: 'join' }, syncState)
+    .on('presence', { event: 'leave' }, syncState)
+    .subscribe((status) => {
+      if (status === 'SUBSCRIBED') {
+        void channel.track({ userId: user.userId, name: user.name, at: Date.now() });
+      }
+    });
+
+  return () => {
+    void channel.untrack().catch(() => {});
+    sb.removeChannel(channel);
   };
 }
 
@@ -156,6 +261,10 @@ export async function publishMatchState(
         ? { ...prevRoom, status: 'finished' }
         : prevRoom;
 
+    const mergedChat =
+      stamped.chat ??
+      (Array.isArray(prevState.chat) ? (prevState.chat as ChatMessage[]) : []);
+
     await supabase.from('online_matches').upsert({
       id: stamped.matchId,
       tournament_id: meta?.tournamentId ?? curr?.tournament_id ?? null,
@@ -167,6 +276,12 @@ export async function publishMatchState(
         matchId: stamped.matchId,
         snapshot: stamped.snapshot,
         clocksMs: stamped.clocksMs,
+        clocksAtTurnStart: stamped.clocksAtTurnStart ?? prevState.clocksAtTurnStart ?? stamped.clocksMs,
+        turnStartedAt:
+          stamped.turnStartedAt !== undefined
+            ? stamped.turnStartedAt
+            : (prevState.turnStartedAt ?? null),
+        chat: mergedChat.slice(-60),
         senderClientId: stamped.senderClientId,
         seq: stamped.seq,
         action: stamped.action ?? { type: 'sync' },

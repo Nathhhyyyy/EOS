@@ -1,19 +1,50 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Play, RotateCcw } from 'lucide-react';
+import {
+  BookOpen,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Eraser,
+  GraduationCap,
+  Grid,
+  Lightbulb,
+  Play,
+  Puzzle,
+  RotateCcw,
+} from 'lucide-react';
+import { BoardSkinId } from '../engine/boardThemes';
 import {
   buildOccupancyMap,
   canCaptureFirst,
+  canEndTurn,
+  captureTargetPiece,
+  createInitialGameState,
+  endCurrentTurn,
+  GameState,
+  getActivePieceOptions,
   getReachableMoves,
   getTargetsInRange,
+  moveSelectedPiece,
   Piece,
   PIECE_DEFS,
   PIECE_ORDER,
   PieceType,
+  selectPiece,
+  Side,
   SPOT_BY_COORD,
 } from '../engine/eos';
+import { evaluateBoardAdvantage } from '../engine/kristel';
+import {
+  createPuzzleGameState,
+  createSandboxInitial,
+  EOS_PUZZLES,
+  GUIDED_TUTORIAL_TASKS,
+} from '../engine/puzzles';
 import { EosBoard } from './EosBoard';
 import { PieceStyle } from './PieceArt';
 import { MiniPieceToken } from './RulesPanel';
+
+type AcademyTab = 'tutorial' | 'puzzles' | 'sandbox' | 'pieces';
 
 interface LessonStep {
   caption: string;
@@ -295,11 +326,48 @@ function buildLessonsForPiece(type: PieceType): Lesson[] {
 
 export const LearnView: React.FC<{
   pieceStyle: PieceStyle;
+  boardSkin?: BoardSkinId;
   onStartPlay: () => void;
-}> = ({ pieceStyle, onStartPlay }) => {
+}> = ({ pieceStyle, boardSkin = 'classic', onStartPlay }) => {
+  const [academyTab, setAcademyTab] = useState<AcademyTab>('tutorial');
+
+  // 1. Piece Guide state
   const [selectedPiece, setSelectedPiece] = useState<PieceType>('SU');
   const [lessonIdx, setLessonIdx] = useState(0);
   const [stepIdx, setStepIdx] = useState(0);
+
+  // 2. Guided Interactive Tutorial state
+  const [tutIdx, setTutIdx] = useState(0);
+  const [tutState, setTutState] = useState<GameState>(() => ({
+    ...createInitialGameState(),
+    pieces: GUIDED_TUTORIAL_TASKS[0].pieces.map((x) => ({ ...x })),
+    turn: GUIDED_TUTORIAL_TASKS[0].turn,
+  }));
+  const [tutHint, setTutHint] = useState(false);
+
+  // 3. Tactical Puzzles state
+  const [puzzleIdx, setPuzzleIdx] = useState(0);
+  const [puzzleState, setPuzzleState] = useState<GameState>(() =>
+    createPuzzleGameState(EOS_PUZZLES[0])
+  );
+  const [puzzleHint, setPuzzleHint] = useState(false);
+  const [solvedIds, setSolvedIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('eos_solved_puzzles');
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  // 4. Sandbox Editor state
+  const [sandboxMode, setSandboxMode] = useState<'edit' | 'play'>('edit');
+  const [brushSide, setBrushSide] = useState<Side | 'erase'>('red');
+  const [brushType, setBrushType] = useState<PieceType>('CH');
+  const [sandboxState, setSandboxState] = useState<GameState>(() => ({
+    ...createInitialGameState(),
+    pieces: createSandboxInitial(),
+  }));
 
   const lessons = useMemo(() => buildLessonsForPiece(selectedPiece), [selectedPiece]);
   const currentLesson = lessons[lessonIdx] ?? lessons[0];
@@ -366,6 +434,77 @@ export const LearnView: React.FC<{
   const atEnd =
     lessonIdx === lessons.length - 1 && stepIdx === currentLesson.steps.length - 1;
 
+  const activeTut = GUIDED_TUTORIAL_TASKS[tutIdx] ?? GUIDED_TUTORIAL_TASKS[0];
+  const tutDone = activeTut.checkDone(tutState);
+  const tutOptions = useMemo(() => getActivePieceOptions(tutState), [tutState]);
+
+  const activePuzzle = EOS_PUZZLES[puzzleIdx] ?? EOS_PUZZLES[0];
+  const puzzleSolved = activePuzzle.checkSolved(puzzleState);
+  const puzzleOptions = useMemo(() => getActivePieceOptions(puzzleState), [puzzleState]);
+
+  const sandboxOptions = useMemo(() => getActivePieceOptions(sandboxState), [sandboxState]);
+  const sandboxEval = useMemo(
+    () => evaluateBoardAdvantage(sandboxState.pieces, sandboxState.turn),
+    [sandboxState.pieces, sandboxState.turn]
+  );
+
+  const loadTutorial = (idx: number) => {
+    const t = GUIDED_TUTORIAL_TASKS[idx];
+    setTutIdx(idx);
+    setTutHint(false);
+    setTutState({
+      ...createInitialGameState(),
+      pieces: t.pieces.map((x) => ({ ...x })),
+      turn: t.turn,
+    });
+  };
+
+  const loadPuzzle = (idx: number) => {
+    const pz = EOS_PUZZLES[idx];
+    setPuzzleIdx(idx);
+    setPuzzleHint(false);
+    setPuzzleState(createPuzzleGameState(pz));
+  };
+
+  const markPuzzleSolved = (id: string) => {
+    setSolvedIds((prev) => {
+      if (prev.includes(id)) return prev;
+      const next = [...prev, id];
+      try {
+        localStorage.setItem('eos_solved_puzzles', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const handleSandboxSpotClick = (spotKey: number) => {
+    if (sandboxMode !== 'edit') return;
+    setSandboxState((prev) => {
+      const existing = prev.pieces.find((x) => x.spotKey === spotKey);
+      if (brushSide === 'erase' || existing) {
+        return {
+          ...prev,
+          pieces: prev.pieces.filter((x) => x.spotKey !== spotKey),
+          result: null,
+        };
+      }
+      const nextPiece: Piece = {
+        id: `sb-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        side: brushSide,
+        type: brushType,
+        spotKey,
+        hasMoved: true,
+      };
+      return {
+        ...prev,
+        pieces: [...prev.pieces, nextPiece],
+        result: null,
+      };
+    });
+  };
+
   return (
     <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '14px 16px 40px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
       <div
@@ -385,33 +524,38 @@ export const LearnView: React.FC<{
             EOS ACADEMY
           </div>
           <h1 style={{ margin: '2px 0 0', fontSize: '1.18rem', fontWeight: 900 }}>
-            Learn Every Piece
+            Learn, Puzzles &amp; Sandbox
           </h1>
         </div>
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-          {PIECE_ORDER.map((code) => {
-            const d = PIECE_DEFS[code];
-            const active = code === selectedPiece;
+          {(
+            [
+              { id: 'tutorial', label: 'Guided Tutorial', icon: <GraduationCap size={14} /> },
+              { id: 'puzzles', label: `Puzzles (${solvedIds.length}/${EOS_PUZZLES.length})`, icon: <Puzzle size={14} /> },
+              { id: 'sandbox', label: 'Board Sandbox', icon: <Grid size={14} /> },
+              { id: 'pieces', label: 'Piece Guide', icon: <BookOpen size={14} /> },
+            ] as const
+          ).map((t) => {
+            const active = academyTab === t.id;
             return (
               <button
-                key={code}
-                onClick={() => handlePieceChange(code)}
+                key={t.id}
+                onClick={() => setAcademyTab(t.id)}
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '7px',
-                  padding: '5px 11px 5px 7px',
+                  gap: '6px',
+                  padding: '8px 12px',
                   borderRadius: '10px',
-                  border: active ? '1.5px solid var(--gold)' : '1px solid var(--border)',
-                  background: active ? 'var(--gold-soft)' : 'var(--bg-elev)',
-                  color: 'var(--text)',
+                  border: active ? '1.5px solid var(--emerald-bright)' : '1px solid var(--border)',
+                  background: active ? 'var(--emerald-soft)' : 'var(--bg-elev)',
+                  color: active ? 'var(--emerald-bright)' : 'var(--text)',
                   fontWeight: active ? 800 : 600,
                   fontSize: '0.82rem',
                 }}
               >
-                <MiniPieceToken type={code} pieceStyle={pieceStyle} size={26} />
-                <span>{d.name}</span>
+                {t.icon} {t.label}
               </button>
             );
           })}
@@ -419,35 +563,465 @@ export const LearnView: React.FC<{
 
         <button
           onClick={onStartPlay}
+          className="eos-cta-primary"
           style={{
             display: 'inline-flex',
             alignItems: 'center',
             gap: '7px',
-            background: 'var(--accent)',
-            color: '#fff',
-            border: 'none',
             borderRadius: '10px',
             padding: '9px 16px',
             fontWeight: 800,
             fontSize: '0.86rem',
           }}
         >
-          <Play size={14} fill="currentColor" /> Play vs Kristel
+          <Play size={14} fill="currentColor" /> Play Online
         </button>
       </div>
 
-      <div className="eos-learn-grid">
-        <div className="eos-glass" style={{ borderRadius: '18px', padding: '12px' }}>
-          <EosBoard
-            pieces={currentStep.pieces}
-            selectedPieceId={currentStep.selectedId}
-            lastMove={currentStep.lastMove}
-            attackKeys={overlays.attackKeys}
-            advanceKeys={overlays.advanceKeys}
-            capturableTargetIds={overlays.capturableTargetIds}
-            pieceStyle={pieceStyle}
-            interactive={false}
-          />
+      {/* TAB 1: INTERACTIVE GUIDED TUTORIAL */}
+      {academyTab === 'tutorial' && (
+        <div className="eos-learn-grid">
+          <div className="eos-glass" style={{ borderRadius: '18px', padding: '12px' }}>
+            <EosBoard
+              pieces={tutState.pieces}
+              selectedPieceId={tutState.selectedPieceId}
+              lastMove={tutState.lastMove}
+              attackKeys={tutOptions.attackKeys}
+              advanceKeys={tutOptions.advanceKeys}
+              capturableTargetIds={tutOptions.capturableTargetIds}
+              pieceStyle={pieceStyle}
+              boardSkin={boardSkin}
+              interactive={!tutDone}
+              turnSide={tutState.turn}
+              onSelectPiece={(id) => setTutState((prev) => selectPiece(prev, id))}
+              onMoveToSpot={(key) => setTutState((prev) => moveSelectedPiece(prev, key))}
+              onCaptureTarget={(id) => setTutState((prev) => captureTargetPiece(prev, id))}
+              onDeselect={() => setTutState((prev) => selectPiece(prev, null))}
+            />
+          </div>
+
+          <div className="eos-glass" style={{ borderRadius: '18px', padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+              {GUIDED_TUTORIAL_TASKS.map((t, i) => (
+                <button
+                  key={t.id}
+                  onClick={() => loadTutorial(i)}
+                  className="mono"
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: '8px',
+                    border: tutIdx === i ? '1.5px solid var(--emerald-bright)' : '1px solid var(--border)',
+                    background: tutIdx === i ? 'var(--emerald-soft)' : 'var(--bg-elev)',
+                    color: 'var(--text)',
+                    fontSize: '0.75rem',
+                    fontWeight: 700,
+                  }}
+                >
+                  Step {i + 1}
+                </button>
+              ))}
+            </div>
+
+            <div style={{ fontWeight: 800, fontSize: '1rem' }}>{activeTut.title}</div>
+            <p style={{ margin: 0, fontSize: '0.88rem', lineHeight: 1.55, color: 'var(--text-muted)' }}>
+              {activeTut.instruction}
+            </p>
+
+            {tutDone && (
+              <div style={{ padding: '10px 12px', borderRadius: '10px', background: 'var(--emerald-soft)', border: '1px solid var(--emerald-bright)', color: 'var(--emerald-bright)', fontWeight: 700, fontSize: '0.84rem', display: 'flex', alignItems: 'center', gap: '7px' }}>
+                <CheckCircle2 size={16} /> Nice! Rule completed.
+              </div>
+            )}
+
+            {tutHint && (
+              <div style={{ padding: '10px 12px', borderRadius: '10px', background: 'var(--gold-soft)', fontSize: '0.8rem', color: 'var(--gold)' }}>
+                {activeTut.hint}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <button onClick={() => loadTutorial(tutIdx)} className="eos-pill-btn" style={{ padding: '8px 12px', fontSize: '0.8rem' }}>
+                <RotateCcw size={13} /> Reset
+              </button>
+              <button onClick={() => setTutHint((v) => !v)} className="eos-pill-btn" style={{ padding: '8px 12px', fontSize: '0.8rem', color: 'var(--gold)' }}>
+                <Lightbulb size={13} /> Hint
+              </button>
+              {canEndTurn(tutState) && (
+                <button
+                  onClick={() => setTutState((prev) => endCurrentTurn(prev))}
+                  className="eos-cta-primary"
+                  style={{ borderRadius: '9px', padding: '8px 14px', fontSize: '0.82rem', fontWeight: 700 }}
+                >
+                  End Turn
+                </button>
+              )}
+              {tutDone && tutIdx < GUIDED_TUTORIAL_TASKS.length - 1 && (
+                <button
+                  onClick={() => loadTutorial(tutIdx + 1)}
+                  className="eos-cta-primary"
+                  style={{ borderRadius: '9px', padding: '8px 14px', fontSize: '0.82rem', fontWeight: 700 }}
+                >
+                  Next Step →
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: TACTICAL PUZZLES */}
+      {academyTab === 'puzzles' && (
+        <div className="eos-learn-grid">
+          <div className="eos-glass" style={{ borderRadius: '18px', padding: '12px' }}>
+            <EosBoard
+              pieces={puzzleState.pieces}
+              selectedPieceId={puzzleState.selectedPieceId}
+              lastMove={puzzleState.lastMove}
+              attackKeys={puzzleOptions.attackKeys}
+              advanceKeys={puzzleOptions.advanceKeys}
+              capturableTargetIds={puzzleOptions.capturableTargetIds}
+              pieceStyle={pieceStyle}
+              boardSkin={boardSkin}
+              interactive={!puzzleSolved && !puzzleState.result}
+              turnSide={puzzleState.turn}
+              onSelectPiece={(id) => setPuzzleState((prev) => selectPiece(prev, id))}
+              onMoveToSpot={(key) => {
+                setPuzzleState((prev) => {
+                  const next = moveSelectedPiece(prev, key);
+                  if (activePuzzle.checkSolved(next)) markPuzzleSolved(activePuzzle.id);
+                  return next;
+                });
+              }}
+              onCaptureTarget={(id) => {
+                setPuzzleState((prev) => {
+                  const next = captureTargetPiece(prev, id);
+                  if (activePuzzle.checkSolved(next)) markPuzzleSolved(activePuzzle.id);
+                  return next;
+                });
+              }}
+              onDeselect={() => setPuzzleState((prev) => selectPiece(prev, null))}
+            />
+          </div>
+
+          <div className="eos-glass" style={{ borderRadius: '18px', padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              {EOS_PUZZLES.map((pz, i) => {
+                const isSolved = solvedIds.includes(pz.id);
+                const active = puzzleIdx === i;
+                return (
+                  <button
+                    key={pz.id}
+                    onClick={() => loadPuzzle(i)}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '8px 11px',
+                      borderRadius: '10px',
+                      border: active ? '1.5px solid var(--emerald-bright)' : '1px solid var(--border)',
+                      background: active ? 'var(--emerald-soft)' : 'var(--bg-elev)',
+                      color: 'var(--text)',
+                      fontSize: '0.8rem',
+                      fontWeight: active ? 800 : 600,
+                      textAlign: 'left',
+                    }}
+                  >
+                    <span>{pz.title}</span>
+                    <span className="mono" style={{ fontSize: '0.68rem', color: isSolved ? 'var(--emerald-bright)' : 'var(--text-muted)' }}>
+                      {isSolved ? 'SOLVED ✓' : pz.difficulty}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div style={{ padding: '12px', borderRadius: '12px', background: 'var(--bg-elev)', border: '1px solid var(--border)' }}>
+              <div className="mono" style={{ fontSize: '0.7rem', color: 'var(--gold)', fontWeight: 700, marginBottom: '4px' }}>
+                {activePuzzle.difficulty.toUpperCase()} · RED TO MOVE
+              </div>
+              <p style={{ margin: 0, fontSize: '0.86rem', lineHeight: 1.5 }}>{activePuzzle.objective}</p>
+            </div>
+
+            {puzzleSolved && (
+              <div style={{ padding: '10px 12px', borderRadius: '10px', background: 'var(--emerald-soft)', border: '1px solid var(--emerald-bright)', color: 'var(--emerald-bright)', fontWeight: 800, fontSize: '0.84rem', display: 'flex', alignItems: 'center', gap: '7px' }}>
+                <CheckCircle2 size={16} /> Puzzle Solved!
+              </div>
+            )}
+
+            {!puzzleSolved && puzzleState.turn === 'blue' && (
+              <div style={{ padding: '9px 12px', borderRadius: '10px', background: 'rgba(214, 56, 66, 0.16)', color: '#fecaca', fontSize: '0.8rem' }}>
+                Not quite—reset and try another sequence!
+              </div>
+            )}
+
+            {puzzleHint && (
+              <div style={{ padding: '10px 12px', borderRadius: '10px', background: 'var(--gold-soft)', color: 'var(--gold)', fontSize: '0.8rem' }}>
+                {activePuzzle.hint}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <button onClick={() => loadPuzzle(puzzleIdx)} className="eos-pill-btn" style={{ padding: '8px 12px', fontSize: '0.8rem' }}>
+                <RotateCcw size={13} /> Retry
+              </button>
+              <button onClick={() => setPuzzleHint((v) => !v)} className="eos-pill-btn" style={{ padding: '8px 12px', fontSize: '0.8rem', color: 'var(--gold)' }}>
+                <Lightbulb size={13} /> Hint
+              </button>
+              {puzzleSolved && puzzleIdx < EOS_PUZZLES.length - 1 && (
+                <button
+                  onClick={() => loadPuzzle(puzzleIdx + 1)}
+                  className="eos-cta-primary"
+                  style={{ borderRadius: '9px', padding: '8px 14px', fontSize: '0.82rem', fontWeight: 700 }}
+                >
+                  Next Puzzle →
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: BOARD SANDBOX / POSITION EDITOR */}
+      {academyTab === 'sandbox' && (
+        <div className="eos-learn-grid">
+          <div className="eos-glass" style={{ borderRadius: '18px', padding: '12px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px', padding: '0 4px' }}>
+              <span className="mono" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                Tactical Eval: <strong style={{ color: 'var(--emerald-bright)' }}>{sandboxEval.label}</strong>
+              </span>
+              <span className="mono" style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                {sandboxState.turn.toUpperCase()} to move
+              </span>
+            </div>
+            <div style={{ height: '5px', borderRadius: '999px', overflow: 'hidden', background: '#2c4fa8', display: 'flex', marginBottom: '8px' }}>
+              <div style={{ width: `${sandboxEval.redPct}%`, background: '#b91c2c', transition: 'width 260ms ease' }} />
+            </div>
+            <EosBoard
+              pieces={sandboxState.pieces}
+              selectedPieceId={sandboxMode === 'play' ? sandboxState.selectedPieceId : null}
+              lastMove={sandboxState.lastMove}
+              attackKeys={sandboxMode === 'play' ? sandboxOptions.attackKeys : new Set()}
+              advanceKeys={sandboxMode === 'play' ? sandboxOptions.advanceKeys : new Set()}
+              capturableTargetIds={sandboxMode === 'play' ? sandboxOptions.capturableTargetIds : new Set()}
+              pieceStyle={pieceStyle}
+              boardSkin={boardSkin}
+              interactive={true}
+              turnSide={sandboxState.turn}
+              onClickSpot={sandboxMode === 'edit' ? handleSandboxSpotClick : undefined}
+              onSelectPiece={
+                sandboxMode === 'play'
+                  ? (id) => setSandboxState((prev) => selectPiece(prev, id))
+                  : (id) => {
+                      if (brushSide === 'erase') {
+                        setSandboxState((prev) => ({
+                          ...prev,
+                          pieces: prev.pieces.filter((x) => x.id !== id),
+                        }));
+                      }
+                    }
+              }
+              onMoveToSpot={(key) =>
+                setSandboxState((prev) => moveSelectedPiece(prev, key))
+              }
+              onCaptureTarget={(id) =>
+                setSandboxState((prev) => captureTargetPiece(prev, id))
+              }
+              onDeselect={() =>
+                setSandboxState((prev) => selectPiece(prev, null))
+              }
+            />
+          </div>
+
+          <div className="eos-glass" style={{ borderRadius: '18px', padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+              <button
+                onClick={() => setSandboxMode('edit')}
+                style={{
+                  padding: '9px',
+                  borderRadius: '10px',
+                  border: sandboxMode === 'edit' ? '1.5px solid var(--emerald-bright)' : '1px solid var(--border)',
+                  background: sandboxMode === 'edit' ? 'var(--emerald-soft)' : 'var(--bg-elev)',
+                  color: 'var(--text)',
+                  fontWeight: 700,
+                  fontSize: '0.82rem',
+                }}
+              >
+                Place Pieces
+              </button>
+              <button
+                onClick={() => setSandboxMode('play')}
+                style={{
+                  padding: '9px',
+                  borderRadius: '10px',
+                  border: sandboxMode === 'play' ? '1.5px solid var(--emerald-bright)' : '1px solid var(--border)',
+                  background: sandboxMode === 'play' ? 'var(--emerald-soft)' : 'var(--bg-elev)',
+                  color: 'var(--text)',
+                  fontWeight: 700,
+                  fontSize: '0.82rem',
+                }}
+              >
+                Test Moves
+              </button>
+            </div>
+
+            {sandboxMode === 'edit' ? (
+              <>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px' }}>
+                  {(
+                    [
+                      { id: 'red', label: '1st (Dark)' },
+                      { id: 'blue', label: '2nd (Light)' },
+                      { id: 'erase', label: 'Erase' },
+                    ] as const
+                  ).map((s) => (
+                    <button
+                      key={s.id}
+                      onClick={() => setBrushSide(s.id)}
+                      className="eos-pill-btn"
+                      style={{
+                        padding: '8px 6px',
+                        fontSize: '0.76rem',
+                        borderColor: brushSide === s.id ? 'var(--gold)' : undefined,
+                        background: brushSide === s.id ? 'var(--gold-soft)' : undefined,
+                      }}
+                    >
+                      {s.id === 'erase' && <Eraser size={13} />} {s.label}
+                    </button>
+                  ))}
+                </div>
+
+                {brushSide !== 'erase' && (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '6px' }}>
+                    {PIECE_ORDER.map((code) => (
+                      <button
+                        key={code}
+                        onClick={() => setBrushType(code)}
+                        className="eos-pill-btn"
+                        style={{
+                          flexDirection: 'column',
+                          padding: '6px 4px',
+                          fontSize: '0.7rem',
+                          borderColor: brushType === code ? 'var(--emerald-bright)' : undefined,
+                          background: brushType === code ? 'var(--emerald-soft)' : undefined,
+                        }}
+                      >
+                        <MiniPieceToken type={code} side={brushSide} pieceStyle={pieceStyle} boardSkin={boardSkin} size={24} />
+                        {code}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                  Tap any empty circle to place a piece, or tap an existing piece / Erase to remove it.
+                </div>
+              </>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                  Play both sides freely to test lines, bends, and capture chains.
+                </div>
+                {canEndTurn(sandboxState) && (
+                  <button
+                    onClick={() => setSandboxState((prev) => endCurrentTurn(prev))}
+                    className="eos-cta-primary"
+                    style={{ borderRadius: '9px', padding: '9px', fontWeight: 700, fontSize: '0.84rem' }}
+                  >
+                    End Turn
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+              <button
+                onClick={() =>
+                  setSandboxState((prev) => ({
+                    ...prev,
+                    turn: prev.turn === 'red' ? 'blue' : 'red',
+                    selectedPieceId: null,
+                    phase: 'IDLE',
+                  }))
+                }
+                className="eos-pill-btn"
+                style={{ padding: '7px 11px', fontSize: '0.76rem' }}
+              >
+                Turn: {sandboxState.turn === 'red' ? '1st (Dark)' : '2nd (Light)'}
+              </button>
+              <button
+                onClick={() =>
+                  setSandboxState({
+                    ...createInitialGameState(),
+                    pieces: createSandboxInitial(),
+                  })
+                }
+                className="eos-pill-btn"
+                style={{ padding: '7px 11px', fontSize: '0.76rem' }}
+              >
+                <RotateCcw size={12} /> Standard Setup
+              </button>
+              <button
+                onClick={() =>
+                  setSandboxState({
+                    ...createInitialGameState(),
+                    pieces: [],
+                  })
+                }
+                className="eos-pill-btn"
+                style={{ padding: '7px 11px', fontSize: '0.76rem' }}
+              >
+                Clear Board
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: PIECE GUIDE */}
+      {academyTab === 'pieces' && (
+        <>
+          <div className="eos-glass" style={{ borderRadius: '14px', padding: '10px 12px', display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+            {PIECE_ORDER.map((code) => {
+              const d = PIECE_DEFS[code];
+              const active = code === selectedPiece;
+              return (
+                <button
+                  key={code}
+                  onClick={() => handlePieceChange(code)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '7px',
+                    padding: '5px 11px 5px 7px',
+                    borderRadius: '10px',
+                    border: active ? '1.5px solid var(--gold)' : '1px solid var(--border)',
+                    background: active ? 'var(--gold-soft)' : 'var(--bg-elev)',
+                    color: 'var(--text)',
+                    fontWeight: active ? 800 : 600,
+                    fontSize: '0.82rem',
+                  }}
+                >
+                  <MiniPieceToken type={code} pieceStyle={pieceStyle} boardSkin={boardSkin} size={26} />
+                  <span>{d.name}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="eos-learn-grid">
+            <div className="eos-glass" style={{ borderRadius: '18px', padding: '12px' }}>
+              <EosBoard
+                pieces={currentStep.pieces}
+                selectedPieceId={currentStep.selectedId}
+                lastMove={currentStep.lastMove}
+                attackKeys={overlays.attackKeys}
+                advanceKeys={overlays.advanceKeys}
+                capturableTargetIds={overlays.capturableTargetIds}
+                pieceStyle={pieceStyle}
+                boardSkin={boardSkin}
+                interactive={false}
+              />
+            </div>
         </div>
 
         <div
@@ -591,7 +1165,8 @@ export const LearnView: React.FC<{
             </div>
           </div>
         </div>
-      </div>
+        </>
+      )}
     </div>
   );
 };

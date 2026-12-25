@@ -147,3 +147,170 @@ as $$
 $$;
 
 grant execute on function public.get_email_by_username(text) to anon, authenticated;
+
+-- Cloud match history records
+create table if not exists public.match_records (
+  id text primary key,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  opponent text not null,
+  opponent_rating int not null default 1200,
+  mode text not null default 'online',
+  outcome text not null,
+  reason text not null default '',
+  moves_count int not null default 0,
+  player_side text not null default 'red',
+  pgn_moves jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists match_records_user_id_created_idx
+  on public.match_records (user_id, created_at desc);
+
+alter table public.match_records enable row level security;
+
+create policy "Match records readable by everyone"
+  on public.match_records for select
+  using (true);
+
+create policy "Users insert own match records"
+  on public.match_records for insert
+  to authenticated
+  with check ((select auth.uid()) = user_id);
+
+create policy "Hosts delete own tournaments"
+  on public.tournaments for delete
+  to authenticated
+  using ((select auth.uid()) = host_id);
+
+create policy "Players delete own waiting room"
+  on public.online_matches for delete
+  to authenticated
+  using (
+    red_player_id = (select auth.uid())::text
+    or blue_player_id = (select auth.uid())::text
+  );
+
+create or replace function public.record_online_match_elo(
+  p_opponent_rating int,
+  p_outcome text
+)
+returns public.profiles
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_prof public.profiles;
+  v_expected double precision;
+  v_actual double precision;
+  v_delta int;
+  v_next_rating int;
+begin
+  if v_uid is null then
+    raise exception 'Authentication required to record online Elo.';
+  end if;
+  if p_outcome not in ('win', 'draw', 'loss') then
+    raise exception 'Invalid outcome: %', p_outcome;
+  end if;
+
+  select * into v_prof from public.profiles where id = v_uid for update;
+  if not found then
+    raise exception 'Profile not found.';
+  end if;
+
+  v_expected := 1.0 / (1.0 + power(10.0, (coalesce(p_opponent_rating, 1200) - v_prof.rating)::double precision / 400.0));
+  v_actual := case when p_outcome = 'win' then 1.0 when p_outcome = 'draw' then 0.5 else 0.0 end;
+  v_delta := round(32.0 * (v_actual - v_expected))::int;
+  v_next_rating := greatest(400, v_prof.rating + v_delta);
+
+  update public.profiles
+  set
+    rating = v_next_rating,
+    games_played = games_played + 1,
+    wins = wins + case when p_outcome = 'win' then 1 else 0 end,
+    draws = draws + case when p_outcome = 'draw' then 1 else 0 end,
+    losses = losses + case when p_outcome = 'loss' then 1 else 0 end
+  where id = v_uid
+  returning * into v_prof;
+
+  return v_prof;
+end;
+$$;
+
+grant execute on function public.record_online_match_elo(int, text) to authenticated;
+
+create or replace function public.join_online_room_atomic(
+  p_room_id text,
+  p_guest_id text,
+  p_guest_name text,
+  p_guest_rating int,
+  p_guest_avatar_id int,
+  p_password text default ''
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_row public.online_matches;
+  v_room jsonb;
+  v_host_side text;
+  v_expected_pw text;
+  v_new_room jsonb;
+  v_new_state jsonb;
+begin
+  if v_uid is null then
+    raise exception 'Please sign in to join an online 1v1 table.';
+  end if;
+
+  select * into v_row from public.online_matches where id = p_room_id for update;
+  if not found then
+    raise exception 'Room no longer exists.';
+  end if;
+
+  v_room := coalesce(v_row.state->'room', '{}'::jsonb);
+  if coalesce(v_room->>'status', '') <> 'waiting' then
+    raise exception 'This table is already full or finished.';
+  end if;
+
+  if coalesce(v_room->>'hostId', '') = p_guest_id then
+    raise exception 'You are already hosting this table.';
+  end if;
+
+  v_expected_pw := coalesce(v_room->>'password', '');
+  if v_expected_pw <> '' and v_expected_pw <> coalesce(p_password, '') then
+    raise exception 'Incorrect room password.';
+  end if;
+
+  v_host_side := coalesce(v_room->>'hostSide', 'red');
+
+  v_new_room := v_room || jsonb_build_object(
+    'guestId', p_guest_id,
+    'guestName', p_guest_name,
+    'guestRating', p_guest_rating,
+    'guestAvatarId', p_guest_avatar_id,
+    'status', 'playing'
+  );
+
+  v_new_state := coalesce(v_row.state, '{}'::jsonb) || jsonb_build_object(
+    'room', v_new_room,
+    'senderClientId', p_guest_id,
+    'seq', (extract(epoch from now()) * 1000)::bigint
+  );
+
+  update public.online_matches
+  set
+    red_player_id = case when v_host_side = 'red' then v_row.red_player_id else p_guest_id end,
+    blue_player_id = case when v_host_side = 'blue' then v_row.blue_player_id else p_guest_id end,
+    state = v_new_state,
+    updated_at = now()
+  where id = p_room_id;
+
+  return v_new_room;
+end;
+$$;
+
+grant execute on function public.join_online_room_atomic(text, text, text, int, int, text) to authenticated;

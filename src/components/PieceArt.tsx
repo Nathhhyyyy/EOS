@@ -1,4 +1,5 @@
 import React from 'react';
+import { BoardSkinId, getBoardSkin } from '../engine/boardThemes';
 import { PIECE_DEFS, PieceType, Side } from '../engine/eos';
 
 export type PieceStyle = 'figurine' | 'disc';
@@ -7,6 +8,7 @@ interface PieceArtProps {
   type: PieceType;
   side: Side;
   pieceStyle?: PieceStyle;
+  boardSkin?: BoardSkinId;
   isSelected?: boolean;
   isHighlighted?: boolean;
   showLabels?: boolean;
@@ -174,22 +176,22 @@ export const PieceArtGroup: React.FC<PieceArtProps> = ({
   type,
   side,
   pieceStyle = 'figurine',
+  boardSkin = 'classic',
   isSelected = false,
   isHighlighted = false,
   showLabels = false,
   uid = 'p',
 }) => {
   const def = PIECE_DEFS[type];
-  const isRed = side === 'red';
+  const skin = getBoardSkin(boardSkin);
+  const pal = side === 'red' ? skin.firstSide : skin.secondSide;
 
-  const gradId = `eos-grad-${side}-${uid}`;
-  const midColor = isRed ? '#c8323b' : '#2c4fa8';
-  const topColor = isRed ? '#f45863' : '#4f7cf0';
-  const botColor = isRed ? '#84161e' : '#152863';
-  const outlineColor =
-    isSelected || isHighlighted ? '#fde047' : isRed ? '#480b10' : '#0b163b';
-  const haloColor =
-    isSelected || isHighlighted ? '#fde047' : 'rgba(255, 255, 255, 0.92)';
+  const gradId = `eos-grad-${boardSkin}-${side}-${uid}`;
+  const midColor = pal.mid;
+  const topColor = pal.top;
+  const botColor = pal.bot;
+  const outlineColor = isSelected || isHighlighted ? '#fde047' : pal.outline;
+  const haloColor = isSelected || isHighlighted ? '#fde047' : pal.halo;
 
   const dotOffsets =
     def.captureRange === 1
@@ -199,7 +201,7 @@ export const PieceArtGroup: React.FC<PieceArtProps> = ({
         : [-7.6, 0, 7.6];
 
   if (pieceStyle === 'disc') {
-    const strokeColor = isRed ? '#7e1b22' : '#172a63';
+    const strokeColor = pal.outline;
     return (
       <g>
         {type === 'SU' && (
@@ -218,14 +220,15 @@ export const PieceArtGroup: React.FC<PieceArtProps> = ({
           cy={0}
           r={16.5}
           fill="none"
-          stroke="rgba(255,255,255,0.4)"
+          stroke={pal.crest}
           strokeWidth={1.1}
         />
         <text
           x={0}
           y={-7.5}
           textAnchor="middle"
-          fill="rgba(255,255,255,0.92)"
+          fill={pal.textColorOnSide}
+          opacity={0.9}
           fontSize="8.2"
           fontWeight="700"
           fontFamily="JetBrains Mono, monospace"
@@ -236,7 +239,7 @@ export const PieceArtGroup: React.FC<PieceArtProps> = ({
           x={0}
           y={4.5}
           textAnchor="middle"
-          fill="#ffffff"
+          fill={pal.textColorOnSide}
           fontSize="12.5"
           fontWeight="900"
           fontFamily="Inter, sans-serif"
@@ -245,7 +248,7 @@ export const PieceArtGroup: React.FC<PieceArtProps> = ({
           {def.code}
         </text>
         {dotOffsets.map((dx, idx) => (
-          <circle key={idx} cx={dx} cy={11.2} r={1.75} fill="#ffffff" opacity={0.95} />
+          <circle key={idx} cx={dx} cy={11.2} r={1.75} fill={pal.textColorOnSide} opacity={0.95} />
         ))}
       </g>
     );
@@ -308,8 +311,8 @@ export const PieceArtGroup: React.FC<PieceArtProps> = ({
             y={15.6}
             textAnchor="middle"
             fill="#ffffff"
-            stroke={isRed ? '#580d14' : '#0c1942'}
-            strokeWidth={2.2}
+            stroke={pal.strokeText}
+            strokeWidth={2.3}
             paintOrder="stroke"
             fontSize="6.7"
             fontWeight="900"
@@ -370,8 +373,9 @@ export const PieceIcon: React.FC<{
   type: PieceType;
   side?: Side;
   pieceStyle?: PieceStyle;
+  boardSkin?: BoardSkinId;
   size?: number;
-}> = ({ type, side = 'red', pieceStyle = 'figurine', size = 34 }) => {
+}> = ({ type, side = 'red', pieceStyle = 'figurine', boardSkin = 'classic', size = 34 }) => {
   return (
     <svg
       width={size}
@@ -384,7 +388,8 @@ export const PieceIcon: React.FC<{
         type={type}
         side={side}
         pieceStyle={pieceStyle}
-        uid={`icon-${type}-${side}`}
+        boardSkin={boardSkin}
+        uid={`icon-${type}-${side}-${boardSkin}`}
       />
     </svg>
   );

@@ -1,4 +1,5 @@
 import React from 'react';
+import { BoardSkinId } from '../engine/boardThemes';
 import { PIECE_DEFS, PIECE_ORDER, PieceType, Side } from '../engine/eos';
 import { PieceIcon, PieceStyle } from './PieceArt';
 
@@ -16,9 +17,10 @@ export const MiniPieceToken: React.FC<{
   type: PieceType;
   side?: Side;
   pieceStyle?: PieceStyle;
+  boardSkin?: BoardSkinId;
   size?: number;
-}> = ({ type, side = 'red', pieceStyle = 'figurine', size = 34 }) => (
-  <PieceIcon type={type} side={side} pieceStyle={pieceStyle} size={size} />
+}> = ({ type, side = 'red', pieceStyle = 'figurine', boardSkin = 'classic', size = 34 }) => (
+  <PieceIcon type={type} side={side} pieceStyle={pieceStyle} boardSkin={boardSkin} size={size} />
 );
 
 export const RulesPanel: React.FC<{ pieceStyle?: PieceStyle }> = ({

@@ -556,6 +556,27 @@ a {
   }
 }
 
+/* Phone Focus Mode: hide navigation chrome for distraction-free play */
+.eos-shell.eos-focus-mode .eos-sidebar,
+.eos-shell.eos-focus-mode .eos-mobile-header,
+.eos-shell.eos-focus-mode .eos-mobile-bottombar {
+  display: none !important;
+}
+
+.eos-shell.eos-focus-mode .eos-main-wrap {
+  padding-bottom: 10px !important;
+}
+
+/* Smooth modal / button micro-polish */
+button,
+[role="button"] {
+  transition: transform 0.12s ease, opacity 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
+}
+
+button:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
 /* Custom subtle scrollbars */
 ::-webkit-scrollbar {
   width: 6px;

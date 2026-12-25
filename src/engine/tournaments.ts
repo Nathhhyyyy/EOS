@@ -12,6 +12,8 @@ export interface TournamentParticipant {
   avatarId?: number;
   botId?: BotId;
   points: number;
+  buchholz?: number;
+  hadBye?: boolean;
   wins: number;
   draws: number;
   losses: number;
@@ -26,6 +28,14 @@ export interface TournamentPairing {
   detail?: string;
 }
 
+export interface LobbyChatMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  text: string;
+  createdAt: string;
+}
+
 export interface TournamentEvent {
   id: string;
   title: string;
@@ -37,6 +47,8 @@ export interface TournamentEvent {
   currentRound: number;
   status: TournamentStatus;
   hostId?: string;
+  readyPlayerIds?: string[];
+  chat?: LobbyChatMessage[];
   participants: TournamentParticipant[];
   pairings: TournamentPairing[];
 }
@@ -118,6 +130,21 @@ export async function upsertTournamentAsync(
       data: event,
       updated_at: new Date().toISOString(),
     });
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+  }
+  return { ok: true };
+}
+
+export async function deleteTournamentAsync(
+  eventId: string
+): Promise<{ ok: boolean; error?: string }> {
+  const nextLocal = loadLocalTournaments().filter((t) => t.id !== eventId);
+  saveLocalTournaments(nextLocal);
+
+  if (isOnlineConfigured && supabase) {
+    const { error } = await supabase.from('tournaments').delete().eq('id', eventId);
     if (error) {
       return { ok: false, error: error.message };
     }
@@ -226,7 +253,8 @@ export function subscribeTournaments(
   cleanups.push(() => window.removeEventListener('storage', onStorage));
 
   if (isOnlineConfigured && supabase) {
-    const channel = supabase
+    const sb = supabase;
+    const channel = sb
       .channel('eos-tournaments-realtime')
       .on(
         'postgres_changes',
@@ -237,7 +265,7 @@ export function subscribeTournaments(
       )
       .subscribe();
     cleanups.push(() => {
-      supabase?.removeChannel(channel);
+      sb.removeChannel(channel);
     });
   }
 
@@ -265,6 +293,8 @@ export function createCustomTournament(input: {
     currentRound: 0,
     status: 'open',
     hostId: input.hostId,
+    readyPlayerIds: [],
+    chat: [],
     participants: [],
     pairings: [],
   };
@@ -293,11 +323,56 @@ export function joinTournament(
         isHuman: true,
         avatarId,
         points: 0,
+        buchholz: 0,
+        hadBye: false,
         wins: 0,
         draws: 0,
         losses: 0,
       },
     ],
+  };
+}
+
+export function removeTournamentParticipant(
+  event: TournamentEvent,
+  participantId: string
+): TournamentEvent {
+  if (event.status !== 'open') return event;
+  return {
+    ...event,
+    participants: event.participants.filter((p) => p.id !== participantId),
+    readyPlayerIds: (event.readyPlayerIds ?? []).filter((id) => id !== participantId),
+  };
+}
+
+export function togglePlayerReady(
+  event: TournamentEvent,
+  playerId: string
+): TournamentEvent {
+  const cur = new Set(event.readyPlayerIds ?? []);
+  if (cur.has(playerId)) cur.delete(playerId);
+  else cur.add(playerId);
+  return { ...event, readyPlayerIds: Array.from(cur) };
+}
+
+export function addTournamentChatMessage(
+  event: TournamentEvent,
+  senderId: string,
+  senderName: string,
+  text: string
+): TournamentEvent {
+  const clean = text.trim().slice(0, 200);
+  if (!clean) return event;
+  const nextMsg: LobbyChatMessage = {
+    id: `tc-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    senderId,
+    senderName,
+    text: clean,
+    createdAt: new Date().toISOString(),
+  };
+  return {
+    ...event,
+    chat: [...(event.chat ?? []), nextMsg].slice(-50),
   };
 }
 
@@ -318,6 +393,8 @@ export function addBotSeat(event: TournamentEvent): TournamentEvent {
         isHuman: false,
         botId: nextBot.id,
         points: 0,
+        buchholz: 0,
+        hadBye: false,
         wins: 0,
         draws: 0,
         losses: 0,
@@ -326,13 +403,77 @@ export function addBotSeat(event: TournamentEvent): TournamentEvent {
   };
 }
 
+export function computeBuchholzStandings(
+  participants: readonly TournamentParticipant[],
+  pairings: readonly TournamentPairing[]
+): TournamentParticipant[] {
+  const ptsMap = new Map(participants.map((p) => [p.id, p.points]));
+  const oppTotals = new Map<string, number>();
+
+  for (const pair of pairings) {
+    if (pair.result === 'pending') continue;
+    oppTotals.set(
+      pair.redId,
+      (oppTotals.get(pair.redId) ?? 0) + (ptsMap.get(pair.blueId) ?? 0)
+    );
+    oppTotals.set(
+      pair.blueId,
+      (oppTotals.get(pair.blueId) ?? 0) + (ptsMap.get(pair.redId) ?? 0)
+    );
+  }
+
+  return participants
+    .map((p) => ({
+      ...p,
+      buchholz: Number((oppTotals.get(p.id) ?? 0).toFixed(1)),
+    }))
+    .sort(
+      (a, b) =>
+        b.points - a.points ||
+        (b.buchholz ?? 0) - (a.buchholz ?? 0) ||
+        b.wins - a.wins ||
+        b.rating - a.rating
+    );
+}
+
 export function generateRoundPairings(
   event: TournamentEvent,
   round: number
-): TournamentPairing[] {
-  const sorted = [...event.participants].sort(
-    (a, b) => b.points - a.points || b.rating - a.rating
-  );
+): { pairings: TournamentPairing[]; byeParticipantId?: string } {
+  const eliminatedIds = new Set<string>();
+  if (event.format === 'Knockout' && round > 1) {
+    for (const prev of event.pairings) {
+      if (prev.round < round) {
+        if (prev.result === 'red') eliminatedIds.add(prev.blueId);
+        else if (prev.result === 'blue') eliminatedIds.add(prev.redId);
+      }
+    }
+  }
+
+  const eligible = [...event.participants]
+    .filter((p) => !eliminatedIds.has(p.id))
+    .sort(
+      (a, b) =>
+        b.points - a.points ||
+        (b.buchholz ?? 0) - (a.buchholz ?? 0) ||
+        b.rating - a.rating
+    );
+
+  let byeParticipantId: string | undefined;
+  if (eligible.length % 2 === 1 && eligible.length >= 3) {
+    // Award 1-pt Bye to the lowest-ranked player who has not received a Bye yet
+    for (let k = eligible.length - 1; k >= 0; k--) {
+      if (!eligible[k].hadBye) {
+        byeParticipantId = eligible[k].id;
+        eligible.splice(k, 1);
+        break;
+      }
+    }
+    if (!byeParticipantId) {
+      const removed = eligible.pop();
+      byeParticipantId = removed?.id;
+    }
+  }
 
   const used = new Set<string>();
   const pairings: TournamentPairing[] = [];
@@ -344,13 +485,13 @@ export function generateRoundPairings(
     pastOpponents.get(p.blueId)!.add(p.redId);
   }
 
-  for (let i = 0; i < sorted.length; i++) {
-    const a = sorted[i];
+  for (let i = 0; i < eligible.length; i++) {
+    const a = eligible[i];
     if (used.has(a.id)) continue;
 
     let partnerIdx = -1;
-    for (let j = i + 1; j < sorted.length; j++) {
-      const b = sorted[j];
+    for (let j = i + 1; j < eligible.length; j++) {
+      const b = eligible[j];
       if (used.has(b.id)) continue;
       if (!pastOpponents.get(a.id)?.has(b.id)) {
         partnerIdx = j;
@@ -358,8 +499,8 @@ export function generateRoundPairings(
       }
     }
     if (partnerIdx === -1) {
-      for (let j = i + 1; j < sorted.length; j++) {
-        if (!used.has(sorted[j].id)) {
+      for (let j = i + 1; j < eligible.length; j++) {
+        if (!used.has(eligible[j].id)) {
           partnerIdx = j;
           break;
         }
@@ -367,7 +508,7 @@ export function generateRoundPairings(
     }
     if (partnerIdx === -1) break;
 
-    const b = sorted[partnerIdx];
+    const b = eligible[partnerIdx];
     used.add(a.id);
     used.add(b.id);
     const swap = round % 2 === 0;
@@ -380,19 +521,35 @@ export function generateRoundPairings(
     });
   }
 
-  return pairings;
+  return { pairings, byeParticipantId };
 }
 
 export function startTournament(event: TournamentEvent): TournamentEvent {
   if (event.status !== 'open' || event.participants.length < 2) return event;
-  const started: TournamentEvent = {
+  const effectiveRounds =
+    event.format === 'Knockout'
+      ? Math.max(1, Math.ceil(Math.log2(event.participants.length)))
+      : event.totalRounds;
+
+  const base: TournamentEvent = {
     ...event,
+    totalRounds: effectiveRounds,
     status: 'active',
     currentRound: 1,
+    readyPlayerIds: [],
   };
+
+  const gen = generateRoundPairings(base, 1);
+  const nextParticipants = base.participants.map((p) =>
+    p.id === gen.byeParticipantId
+      ? { ...p, points: p.points + 1, wins: p.wins + 1, hadBye: true }
+      : p
+  );
+
   return {
-    ...started,
-    pairings: generateRoundPairings(started, 1),
+    ...base,
+    participants: computeBuchholzStandings(nextParticipants, gen.pairings),
+    pairings: gen.pairings,
   };
 }
 
@@ -458,24 +615,45 @@ export function recordPairingResult(
   if (!roundComplete) {
     return {
       ...event,
-      participants: nextParticipants,
+      participants: computeBuchholzStandings(nextParticipants, nextPairings),
       pairings: nextPairings,
     };
   }
 
-  const isDone = event.currentRound >= event.totalRounds;
-  const updated: TournamentEvent = {
-    ...event,
-    participants: nextParticipants,
-    pairings: nextPairings,
-    currentRound: isDone ? event.currentRound : event.currentRound + 1,
-    status: isDone ? 'completed' : 'active',
-  };
+  const nextRoundNumber = event.currentRound + 1;
+  const genNext =
+    event.currentRound < event.totalRounds
+      ? generateRoundPairings({ ...event, participants: nextParticipants, pairings: nextPairings }, nextRoundNumber)
+      : null;
 
-  if (isDone) return updated;
+  const isDone =
+    event.currentRound >= event.totalRounds ||
+    !genNext ||
+    genNext.pairings.length === 0;
+
+  if (isDone) {
+    return {
+      ...event,
+      participants: computeBuchholzStandings(nextParticipants, nextPairings),
+      pairings: nextPairings,
+      status: 'completed',
+    };
+  }
+
+  const awardedParticipants = nextParticipants.map((p) =>
+    p.id === genNext.byeParticipantId
+      ? { ...p, points: p.points + 1, wins: p.wins + 1, hadBye: true }
+      : p
+  );
+
+  const allPairings = [...nextPairings, ...genNext.pairings];
 
   return {
-    ...updated,
-    pairings: [...nextPairings, ...generateRoundPairings(updated, updated.currentRound)],
+    ...event,
+    participants: computeBuchholzStandings(awardedParticipants, allPairings),
+    pairings: allPairings,
+    currentRound: nextRoundNumber,
+    readyPlayerIds: [],
+    status: 'active',
   };
 }

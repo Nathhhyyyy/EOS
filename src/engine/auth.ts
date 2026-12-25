@@ -18,6 +18,33 @@ export interface UserAccount {
   createdAt: string;
 }
 
+export interface LeaderboardEntry {
+  id: string;
+  username: string;
+  firstName: string;
+  lastName: string;
+  country: string;
+  avatarId: number;
+  rating: number;
+  gamesPlayed: number;
+  wins: number;
+  draws: number;
+  losses: number;
+}
+
+export interface CloudMatchSummary {
+  id: string;
+  dateIso: string;
+  opponent: string;
+  opponentRating: number;
+  mode: 'kristel' | 'local' | 'online';
+  outcome: 'win' | 'loss' | 'draw';
+  reason: string;
+  movesCount: number;
+  playerSide: 'red' | 'blue';
+  pgnMoves?: string[];
+}
+
 export interface RankInfo {
   title: string;
   piece: PieceType;
@@ -63,6 +90,25 @@ function simpleHash(pw: string): string {
     h = Math.imul(h, 16777619);
   }
   return (h >>> 0).toString(16);
+}
+
+function mapProfileRow(prof: Record<string, unknown>, email = ''): UserAccount {
+  return {
+    id: String(prof.id),
+    username: String(prof.username ?? 'Player'),
+    firstName: String(prof.first_name ?? ''),
+    lastName: String(prof.last_name ?? ''),
+    email,
+    country: String(prof.country ?? 'Philippines'),
+    avatarId: Number(prof.avatar_id ?? 0),
+    rating: Number(prof.rating ?? 1200),
+    gamesPlayed: Number(prof.games_played ?? 0),
+    wins: Number(prof.wins ?? 0),
+    draws: Number(prof.draws ?? 0),
+    losses: Number(prof.losses ?? 0),
+    passwordHash: '',
+    createdAt: String(prof.created_at ?? new Date().toISOString()),
+  };
 }
 
 export function loadAccounts(): UserAccount[] {
@@ -121,16 +167,24 @@ export async function restoreSessionAsync(): Promise<UserAccount | null> {
 
     if (!prof) {
       const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
-      const fallbackUsername =
-        typeof meta.username === 'string' && meta.username.trim()
-          ? meta.username.trim()
-          : `player_${user.id.slice(0, 6)}`;
+      const rawName =
+        (typeof meta.username === 'string' && meta.username.trim()) ||
+        (typeof meta.user_name === 'string' && meta.user_name.trim()) ||
+        (typeof meta.full_name === 'string' && meta.full_name.trim().replace(/[^a-zA-Z0-9._-]/g, '')) ||
+        (user.email ? user.email.split('@')[0].replace(/[^a-zA-Z0-9._-]/g, '') : '') ||
+        `player_${user.id.slice(0, 6)}`;
+      const fallbackUsername = `${rawName.slice(0, 18)}_${user.id.slice(0, 4)}`;
       const { data: inserted } = await supabase
         .from('profiles')
         .upsert({
           id: user.id,
-          username: fallbackUsername,
-          first_name: typeof meta.first_name === 'string' ? meta.first_name : fallbackUsername,
+          username: rawName.length >= 3 ? rawName.slice(0, 24) : fallbackUsername,
+          first_name:
+            typeof meta.first_name === 'string'
+              ? meta.first_name
+              : typeof meta.full_name === 'string'
+                ? meta.full_name.split(' ')[0]
+                : fallbackUsername,
           last_name: typeof meta.last_name === 'string' ? meta.last_name : '',
           country: typeof meta.country === 'string' ? meta.country : 'Philippines',
           avatar_id: typeof meta.avatar_id === 'number' ? meta.avatar_id : 0,
@@ -142,22 +196,7 @@ export async function restoreSessionAsync(): Promise<UserAccount | null> {
     }
 
     if (!prof) return null;
-    return {
-      id: prof.id,
-      username: prof.username,
-      firstName: prof.first_name ?? '',
-      lastName: prof.last_name ?? '',
-      email: user.email ?? '',
-      country: prof.country ?? 'Philippines',
-      avatarId: prof.avatar_id ?? 0,
-      rating: prof.rating ?? 1200,
-      gamesPlayed: prof.games_played ?? 0,
-      wins: prof.wins ?? 0,
-      draws: prof.draws ?? 0,
-      losses: prof.losses ?? 0,
-      passwordHash: '',
-      createdAt: prof.created_at ?? new Date().toISOString(),
-    };
+    return mapProfileRow(prof as Record<string, unknown>, user.email ?? '');
   }
   return getActiveSessionAccount();
 }
@@ -205,6 +244,7 @@ export async function registerAccountAsync(input: {
       email,
       password: input.password,
       options: {
+        emailRedirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
         data: {
           username,
           first_name: firstNameVal,
@@ -334,6 +374,113 @@ export async function loginAccountAsync(
   return { ok: true, account: found };
 }
 
+export async function signInWithOAuthAsync(
+  provider: 'google' | 'github'
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!isOnlineConfigured || !supabase) {
+    return { ok: false, error: 'OAuth sign-in requires Global Cloud Sync (Supabase).' };
+  }
+  const { error } = await supabase.auth.signInWithOAuth({
+    provider,
+    options: {
+      redirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
+    },
+  });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
+}
+
+export async function resetPasswordAsync(
+  emailInput: string
+): Promise<{ ok: true; message: string } | { ok: false; error: string }> {
+  const email = emailInput.trim().toLowerCase();
+  if (!email.includes('@')) {
+    return { ok: false, error: 'Enter the email address on your account.' };
+  }
+  if (!isOnlineConfigured || !supabase) {
+    return { ok: false, error: 'Password reset emails are only available in Global Cloud Sync.' };
+  }
+  const { error } = await supabase.auth.resetPasswordForEmail(email, {
+    redirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
+  });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, message: `Password reset link sent to ${email}.` };
+}
+
+export async function resendConfirmationAsync(
+  emailInput: string
+): Promise<{ ok: true; message: string } | { ok: false; error: string }> {
+  const email = emailInput.trim().toLowerCase();
+  if (!email.includes('@')) {
+    return { ok: false, error: 'Enter your email address first.' };
+  }
+  if (!isOnlineConfigured || !supabase) {
+    return { ok: false, error: 'Email confirmation is only used in Global Cloud Sync.' };
+  }
+  const { error } = await supabase.auth.resend({
+    type: 'signup',
+    email,
+  });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, message: `Verification email resent to ${email}.` };
+}
+
+export async function updatePasswordAsync(
+  newPassword: string
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (newPassword.length < 6) {
+    return { ok: false, error: 'New password must be at least 6 characters.' };
+  }
+  if (!isOnlineConfigured || !supabase) {
+    return { ok: false, error: 'Password updates require Global Cloud Sync.' };
+  }
+  const { error } = await supabase.auth.updateUser({ password: newPassword });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
+}
+
+export async function updateProfileAsync(
+  account: UserAccount,
+  patch: {
+    firstName: string;
+    lastName: string;
+    country: string;
+    avatarId: number;
+  }
+): Promise<{ ok: true; account: UserAccount } | { ok: false; error: string }> {
+  const next: UserAccount = {
+    ...account,
+    firstName: patch.firstName.trim() || account.username,
+    lastName: patch.lastName.trim(),
+    country: patch.country || 'Philippines',
+    avatarId: patch.avatarId,
+  };
+
+  if (isOnlineConfigured && supabase) {
+    const { data, error } = await supabase
+      .from('profiles')
+      .update({
+        first_name: next.firstName,
+        last_name: next.lastName,
+        country: next.country,
+        avatar_id: next.avatarId,
+      })
+      .eq('id', account.id)
+      .select('*')
+      .single();
+    if (error) return { ok: false, error: error.message };
+    return { ok: true, account: mapProfileRow(data as Record<string, unknown>, account.email) };
+  }
+
+  const accounts = loadAccounts();
+  const idx = accounts.findIndex((a) => a.id === account.id);
+  if (idx !== -1) {
+    accounts[idx] = next;
+    saveAccounts(accounts);
+  }
+  return { ok: true, account: next };
+}
+
 export async function logoutAccountAsync(): Promise<void> {
   if (isOnlineConfigured && supabase) {
     await supabase.auth.signOut();
@@ -341,11 +488,25 @@ export async function logoutAccountAsync(): Promise<void> {
   setActiveSessionAccountId(null);
 }
 
+/**
+ * Updates ranked Online Human Elo only (never called for AI sparring matches).
+ * Uses server-side Postgres RPC when Supabase is configured.
+ */
 export async function updateAccountAfterMatchAsync(
   account: UserAccount,
   opponentRating: number,
   outcome: 'win' | 'draw' | 'loss'
 ): Promise<UserAccount> {
+  if (isOnlineConfigured && supabase) {
+    const { data, error } = await supabase.rpc('record_online_match_elo', {
+      p_opponent_rating: opponentRating,
+      p_outcome: outcome,
+    });
+    if (!error && data) {
+      return mapProfileRow(data as Record<string, unknown>, account.email);
+    }
+  }
+
   const delta = computeEloDelta(account.rating, opponentRating, outcome);
   const updated: UserAccount = {
     ...account,
@@ -356,20 +517,6 @@ export async function updateAccountAfterMatchAsync(
     losses: account.losses + (outcome === 'loss' ? 1 : 0),
   };
 
-  if (isOnlineConfigured && supabase) {
-    await supabase
-      .from('profiles')
-      .update({
-        rating: updated.rating,
-        games_played: updated.gamesPlayed,
-        wins: updated.wins,
-        draws: updated.draws,
-        losses: updated.losses,
-      })
-      .eq('id', updated.id);
-    return updated;
-  }
-
   const accounts = loadAccounts();
   const idx = accounts.findIndex((a) => a.id === updated.id);
   if (idx !== -1) {
@@ -377,4 +524,143 @@ export async function updateAccountAfterMatchAsync(
     saveAccounts(accounts);
   }
   return updated;
+}
+
+export async function saveMatchRecordCloudAsync(
+  userId: string,
+  record: CloudMatchSummary
+): Promise<void> {
+  if (!isOnlineConfigured || !supabase) return;
+  await supabase.from('match_records').insert({
+    id: record.id,
+    user_id: userId,
+    opponent: record.opponent,
+    opponent_rating: record.opponentRating,
+    mode: record.mode,
+    outcome: record.outcome,
+    reason: record.reason,
+    moves_count: record.movesCount,
+    player_side: record.playerSide,
+    pgn_moves: record.pgnMoves ?? [],
+  });
+}
+
+export async function fetchCloudMatchHistoryAsync(
+  userId: string
+): Promise<CloudMatchSummary[]> {
+  if (!isOnlineConfigured || !supabase) return [];
+  const { data, error } = await supabase
+    .from('match_records')
+    .select('*')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false })
+    .limit(30);
+  if (error || !data) return [];
+  return data.map((row) => ({
+    id: String(row.id),
+    dateIso: String(row.created_at),
+    opponent: String(row.opponent),
+    opponentRating: Number(row.opponent_rating ?? 1200),
+    mode: (row.mode as CloudMatchSummary['mode']) ?? 'online',
+    outcome: (row.outcome as CloudMatchSummary['outcome']) ?? 'draw',
+    reason: String(row.reason ?? ''),
+    movesCount: Number(row.moves_count ?? 0),
+    playerSide: (row.player_side as 'red' | 'blue') ?? 'red',
+    pgnMoves: Array.isArray(row.pgn_moves) ? (row.pgn_moves as string[]) : undefined,
+  }));
+}
+
+export async function fetchLeaderboardAsync(limit = 30): Promise<LeaderboardEntry[]> {
+  if (isOnlineConfigured && supabase) {
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('id, username, first_name, last_name, country, avatar_id, rating, games_played, wins, draws, losses')
+      .order('rating', { ascending: false })
+      .order('wins', { ascending: false })
+      .limit(limit);
+    if (!error && data) {
+      return data.map((r) => ({
+        id: String(r.id),
+        username: String(r.username),
+        firstName: String(r.first_name ?? ''),
+        lastName: String(r.last_name ?? ''),
+        country: String(r.country ?? 'Philippines'),
+        avatarId: Number(r.avatar_id ?? 0),
+        rating: Number(r.rating ?? 1200),
+        gamesPlayed: Number(r.games_played ?? 0),
+        wins: Number(r.wins ?? 0),
+        draws: Number(r.draws ?? 0),
+        losses: Number(r.losses ?? 0),
+      }));
+    }
+  }
+  return loadAccounts()
+    .sort((a, b) => b.rating - a.rating)
+    .slice(0, limit)
+    .map((a) => ({
+      id: a.id,
+      username: a.username,
+      firstName: a.firstName,
+      lastName: a.lastName,
+      country: a.country,
+      avatarId: a.avatarId,
+      rating: a.rating,
+      gamesPlayed: a.gamesPlayed,
+      wins: a.wins,
+      draws: a.draws,
+      losses: a.losses,
+    }));
+}
+
+export async function fetchPublicPlayerProfileAsync(
+  idOrName: string
+): Promise<{ profile: LeaderboardEntry | null; recentMatches: CloudMatchSummary[] }> {
+  const key = idOrName.trim();
+  if (!key) return { profile: null, recentMatches: [] };
+
+  if (isOnlineConfigured && supabase) {
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key);
+    const q = supabase
+      .from('profiles')
+      .select('id, username, first_name, last_name, country, avatar_id, rating, games_played, wins, draws, losses');
+    const { data } = await (isUuid ? q.eq('id', key) : q.ilike('username', key)).maybeSingle();
+    if (!data) return { profile: null, recentMatches: [] };
+
+    const profile: LeaderboardEntry = {
+      id: String(data.id),
+      username: String(data.username),
+      firstName: String(data.first_name ?? ''),
+      lastName: String(data.last_name ?? ''),
+      country: String(data.country ?? 'Philippines'),
+      avatarId: Number(data.avatar_id ?? 0),
+      rating: Number(data.rating ?? 1200),
+      gamesPlayed: Number(data.games_played ?? 0),
+      wins: Number(data.wins ?? 0),
+      draws: Number(data.draws ?? 0),
+      losses: Number(data.losses ?? 0),
+    };
+    const recentMatches = await fetchCloudMatchHistoryAsync(profile.id);
+    return { profile, recentMatches: recentMatches.slice(0, 8) };
+  }
+
+  const localAcc = loadAccounts().find(
+    (a) => a.id === key || a.username.toLowerCase() === key.toLowerCase()
+  );
+  if (!localAcc) return { profile: null, recentMatches: [] };
+  return {
+    profile: {
+      id: localAcc.id,
+      username: localAcc.username,
+      firstName: localAcc.firstName,
+      lastName: localAcc.lastName,
+      country: localAcc.country,
+      avatarId: localAcc.avatarId,
+      rating: localAcc.rating,
+      gamesPlayed: localAcc.gamesPlayed,
+      wins: localAcc.wins,
+      draws: localAcc.draws,
+      losses: localAcc.losses,
+    },
+    recentMatches: [],
+  };
 }
