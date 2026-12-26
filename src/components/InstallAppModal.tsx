@@ -189,7 +189,7 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
                 textDecoration: 'none',
               }}
             >
-              <Download size={17} /> Download Android APK (.apk)
+              <Download size={17} /> Download Auto-Updating APK (.apk)
             </a>
 
             {canDirectPrompt && (

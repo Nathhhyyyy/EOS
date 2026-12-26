@@ -5,12 +5,25 @@ import App from './App.tsx';
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   const hadController = Boolean(navigator.serviceWorker.controller);
+  let swReg: ServiceWorkerRegistration | null = null;
+
   navigator.serviceWorker
     .register('/sw.js')
-    .then((reg) => reg.update().catch(() => {}))
+    .then((reg) => {
+      swReg = reg;
+      return reg.update().catch(() => {});
+    })
     .catch(() => {});
 
-  // If a newer Service Worker replaces an older one, reload once so the fresh manifest loads
+  const checkForAppUpdate = () => {
+    if (document.visibilityState === 'visible' && navigator.onLine) {
+      swReg?.update().catch(() => {});
+    }
+  };
+  window.addEventListener('online', checkForAppUpdate);
+  document.addEventListener('visibilitychange', checkForAppUpdate);
+
+  // If a newer Service Worker replaces an older one, reload once so the fresh version loads
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadController) return;
     try {

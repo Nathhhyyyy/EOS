@@ -3,6 +3,8 @@ const config = {
   appName: 'EOS Philippine Chess',
   webDir: 'dist',
   server: {
+    url: 'https://eos-philippine-chess.onrender.com',
+    errorPath: 'index.html',
     androidScheme: 'https',
   },
   android: {
