@@ -9,6 +9,7 @@ export interface UserAccount {
   email: string;
   country: string;
   avatarId: number;
+  avatarUrl?: string | null;
   rating: number;
   gamesPlayed: number;
   wins: number;
@@ -25,6 +26,7 @@ export interface LeaderboardEntry {
   lastName: string;
   country: string;
   avatarId: number;
+  avatarUrl?: string | null;
   rating: number;
   gamesPlayed: number;
   wins: number;
@@ -82,6 +84,76 @@ export function computeEloDelta(
 
 const ACCOUNTS_KEY = 'eos_accounts_v1';
 const SESSION_KEY = 'eos_active_account_id_v1';
+const CUSTOM_AVATAR_PREFIX = 'eos_custom_avatar_v1_';
+
+export function getCustomAvatarUrl(userId?: string | null): string | null {
+  if (!userId || typeof localStorage === 'undefined') return null;
+  try {
+    return localStorage.getItem(`${CUSTOM_AVATAR_PREFIX}${userId}`);
+  } catch {
+    return null;
+  }
+}
+
+export function setCustomAvatarLocal(userId: string, dataUrl: string | null) {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    if (dataUrl) {
+      localStorage.setItem(`${CUSTOM_AVATAR_PREFIX}${userId}`, dataUrl);
+    } else {
+      localStorage.removeItem(`${CUSTOM_AVATAR_PREFIX}${userId}`);
+    }
+  } catch {
+    // ignore storage quota
+  }
+}
+
+export async function saveCustomAvatarAsync(
+  userId: string,
+  dataUrl: string | null,
+  isCloudUser: boolean
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  setCustomAvatarLocal(userId, dataUrl);
+  if (isCloudUser && isOnlineConfigured && supabase) {
+    const { error } = await supabase.auth.updateUser({
+      data: { avatar_url: dataUrl },
+    });
+    if (error) return { ok: false, error: error.message };
+  }
+  return { ok: true };
+}
+
+export async function compressAvatarFileAsync(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const objUrl = URL.createObjectURL(file);
+    img.onload = () => {
+      try {
+        const size = 160;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('Canvas unavailable');
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        const compressed = canvas.toDataURL('image/jpeg', 0.84);
+        URL.revokeObjectURL(objUrl);
+        resolve(compressed);
+      } catch (err) {
+        URL.revokeObjectURL(objUrl);
+        reject(err);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objUrl);
+      reject(new Error('Could not read selected image file.'));
+    };
+    img.src = objUrl;
+  });
+}
 
 function simpleHash(pw: string): string {
   let h = 2166136261;
@@ -101,6 +173,10 @@ function mapProfileRow(prof: Record<string, unknown>, email = ''): UserAccount {
     email,
     country: String(prof.country ?? 'Philippines'),
     avatarId: Number(prof.avatar_id ?? 0),
+    avatarUrl:
+      typeof prof.avatar_url === 'string' && prof.avatar_url
+        ? prof.avatar_url
+        : getCustomAvatarUrl(String(prof.id)),
     rating: Number(prof.rating ?? 1200),
     gamesPlayed: Number(prof.games_played ?? 0),
     wins: Number(prof.wins ?? 0),
@@ -196,7 +272,16 @@ export async function restoreSessionAsync(): Promise<UserAccount | null> {
     }
 
     if (!prof) return null;
-    return mapProfileRow(prof as Record<string, unknown>, user.email ?? '');
+    const mapped = mapProfileRow(prof as Record<string, unknown>, user.email ?? '');
+    const metaAvatar =
+      typeof user.user_metadata?.avatar_url === 'string'
+        ? user.user_metadata.avatar_url
+        : null;
+    if (metaAvatar) {
+      setCustomAvatarLocal(mapped.id, metaAvatar);
+      mapped.avatarUrl = metaAvatar;
+    }
+    return mapped;
   }
   return getActiveSessionAccount();
 }

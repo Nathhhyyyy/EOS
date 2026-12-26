@@ -199,27 +199,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
               enablePinchZoom={false}
               interactive={false}
             />
-            <div
-              style={{
-                position: 'absolute',
-                left: '14px',
-                bottom: '14px',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '8px',
-                padding: '9px 15px',
-                borderRadius: '12px',
-                background: 'rgba(7, 13, 25, 0.86)',
-                backdropFilter: 'blur(8px)',
-                border: '1px solid rgba(148, 197, 255, 0.28)',
-                color: '#f8fafc',
-                fontSize: '0.86rem',
-                fontWeight: 700,
-              }}
-            >
-              <span>111 Circles · Ranged Diagonal Captures</span>
-              <ChevronRight size={16} color="#38bdf8" />
-            </div>
           </div>
         </section>
 

@@ -1600,6 +1600,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
           ) : (
             <UserAvatarBadge
               name={displayName}
+              userId={isRemoteOpp || mode === 'local' ? undefined : playerId}
               avatarId={isRemoteOpp ? 2 : avatarId}
               isGuest={mode === 'local' ? true : isGuest && !isRemoteOpp}
               size={36}

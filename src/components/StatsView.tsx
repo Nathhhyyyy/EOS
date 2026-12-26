@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Bot,
+  Camera,
   Edit3,
   KeyRound,
   LogIn,
@@ -8,11 +9,15 @@ import {
   Play,
   Save,
   Smartphone,
+  Trash2,
   Trophy,
+  Upload,
 } from 'lucide-react';
 import {
+  compressAvatarFileAsync,
   getRankForRating,
   RANK_LADDER,
+  saveCustomAvatarAsync,
   updatePasswordAsync,
   updateProfileAsync,
   UserAccount,
@@ -40,10 +45,13 @@ export interface MatchRecord {
 
 interface StatsViewProps {
   account: UserAccount | null;
+  playerId: string;
   playerName: string;
   playerRating: number;
   isGuest: boolean;
   avatarId: number;
+  avatarUrl?: string | null;
+  onChangeCustomAvatar: (url: string | null) => void;
   stats: GuestStats;
   aiStats: GuestStats;
   matchHistory: MatchRecord[];
@@ -62,10 +70,13 @@ interface StatsViewProps {
 
 export const StatsView: React.FC<StatsViewProps> = ({
   account,
+  playerId,
   playerName,
   playerRating,
   isGuest,
   avatarId,
+  avatarUrl = null,
+  onChangeCustomAvatar,
   stats,
   aiStats,
   matchHistory,
@@ -89,6 +100,32 @@ export const StatsView: React.FC<StatsViewProps> = ({
   const [newPassword, setNewPassword] = useState('');
   const [profileMsg, setProfileMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleUploadAvatarFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setProfileMsg(null);
+    try {
+      const compressed = await compressAvatarFileAsync(file);
+      const res = await saveCustomAvatarAsync(playerId, compressed, Boolean(account));
+      if (!res.ok) {
+        setProfileMsg(`Saved locally, cloud note: ${res.error}`);
+      } else {
+        setProfileMsg('Profile photo updated!');
+      }
+      onChangeCustomAvatar(compressed);
+    } catch (err) {
+      setProfileMsg(err instanceof Error ? err.message : 'Could not upload image.');
+    }
+  };
+
+  const handleClearCustomAvatar = async () => {
+    await saveCustomAvatarAsync(playerId, null, Boolean(account)).catch(() => {});
+    onChangeCustomAvatar(null);
+    setProfileMsg('Switched back to cute mascot icon!');
+  };
 
   const winRate =
     stats.gamesPlayed > 0 ? Math.round((stats.wins / stats.gamesPlayed) * 100) : 0;
@@ -144,7 +181,51 @@ export const StatsView: React.FC<StatsViewProps> = ({
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-          <UserAvatarBadge name={playerName} avatarId={avatarId} isGuest={isGuest} size={52} />
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handleUploadAvatarFile}
+            style={{ display: 'none' }}
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            title="Upload custom profile photo"
+            style={{
+              position: 'relative',
+              background: 'transparent',
+              border: 'none',
+              padding: 0,
+              borderRadius: '999px',
+            }}
+          >
+            <UserAvatarBadge
+              name={playerName}
+              userId={playerId}
+              avatarId={avatarId}
+              avatarUrl={avatarUrl}
+              isGuest={isGuest}
+              size={58}
+            />
+            <span
+              style={{
+                position: 'absolute',
+                right: '-2px',
+                bottom: '-2px',
+                width: '22px',
+                height: '22px',
+                borderRadius: '999px',
+                background: 'var(--accent)',
+                color: '#fff',
+                border: '2px solid var(--bg-card)',
+                display: 'grid',
+                placeItems: 'center',
+              }}
+            >
+              <Camera size={11} />
+            </span>
+          </button>
           <div>
             <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 900 }}>{playerName}</h1>
             <div className="mono" style={{ fontSize: '0.78rem', color: 'var(--gold)', marginTop: '3px', fontWeight: 700 }}>
@@ -193,6 +274,27 @@ export const StatsView: React.FC<StatsViewProps> = ({
               style={{ padding: '10px 13px', fontSize: '0.84rem' }}
             >
               <Edit3 size={14} /> Edit Profile
+            </button>
+          )}
+
+          {isGuest && (
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="eos-pill-btn"
+              style={{ padding: '10px 14px', fontSize: '0.84rem' }}
+            >
+              <Upload size={14} /> Upload Photo
+            </button>
+          )}
+          {isGuest && avatarUrl && (
+            <button
+              type="button"
+              onClick={handleClearCustomAvatar}
+              className="eos-pill-btn"
+              style={{ padding: '10px 12px', fontSize: '0.82rem', color: '#fca5a5' }}
+            >
+              <Trash2 size={14} /> Use Cute Icon
             </button>
           )}
 
@@ -273,22 +375,46 @@ export const StatsView: React.FC<StatsViewProps> = ({
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
-            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
               {Array.from({ length: USER_AVATAR_COUNT }).map((_, i) => (
                 <button
                   key={i}
                   type="button"
-                  onClick={() => setEditAvatar(i)}
+                  onClick={async () => {
+                    setEditAvatar(i);
+                    if (avatarUrl) {
+                      await saveCustomAvatarAsync(playerId, null, Boolean(account)).catch(() => {});
+                      onChangeCustomAvatar(null);
+                    }
+                  }}
                   style={{
                     padding: '2px',
-                    borderRadius: '10px',
-                    border: editAvatar === i ? '2px solid var(--gold)' : '2px solid transparent',
+                    borderRadius: '999px',
+                    border: !avatarUrl && editAvatar === i ? '2px solid var(--gold)' : '2px solid transparent',
                     background: 'transparent',
                   }}
                 >
-                  <UserAvatarBadge name={playerName} avatarId={i} isGuest={false} size={30} />
+                  <UserAvatarBadge name={playerName} avatarId={i} isGuest={false} size={34} />
                 </button>
               ))}
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="eos-pill-btn"
+                style={{ padding: '7px 11px', fontSize: '0.78rem', color: 'var(--emerald-bright)' }}
+              >
+                <Upload size={13} /> Upload Photo
+              </button>
+              {avatarUrl && (
+                <button
+                  type="button"
+                  onClick={handleClearCustomAvatar}
+                  className="eos-pill-btn"
+                  style={{ padding: '7px 10px', fontSize: '0.76rem', color: '#fca5a5' }}
+                >
+                  <Trash2 size={13} /> Remove Photo
+                </button>
+              )}
             </div>
             <button
               type="submit"

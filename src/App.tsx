@@ -23,6 +23,7 @@ import type { OnlineLobbyTab } from './components/TournamentsView';
 import {
   fetchCloudMatchHistoryAsync,
   getActiveSessionAccount,
+  getCustomAvatarUrl,
   logoutAccountAsync,
   restoreSessionAsync,
   saveMatchRecordCloudAsync,
@@ -297,6 +298,14 @@ export function App() {
   const playerName = account ? account.username : guestName;
   const playerRating = account ? account.rating : 1200;
   const avatarId = account ? account.avatarId : 0;
+  const [customAvatarUrl, setCustomAvatarUrl] = useState<string | null>(() =>
+    account?.avatarUrl ?? getCustomAvatarUrl(playerId)
+  );
+  const avatarUrl = account?.avatarUrl ?? customAvatarUrl ?? getCustomAvatarUrl(playerId);
+
+  useEffect(() => {
+    setCustomAvatarUrl(account?.avatarUrl ?? getCustomAvatarUrl(playerId));
+  }, [account, playerId]);
   const rankedStats: GuestStats = account
     ? {
         gamesPlayed: account.gamesPlayed,
@@ -1149,9 +1158,11 @@ export function App() {
           >
             <UserAvatarBadge
               name={playerName}
+              userId={playerId}
               avatarId={avatarId}
+              avatarUrl={avatarUrl}
               isGuest={isGuest}
-              size={28}
+              size={30}
             />
             <div style={{ minWidth: 0 }}>
               <div
@@ -1258,16 +1269,26 @@ export function App() {
             ) : (
               <button
                 onClick={() => setPage('stats')}
-                className="eos-pill-btn"
-                style={{ padding: '4px 9px', fontSize: '0.74rem' }}
+                aria-label={`Profile: ${playerName}`}
+                title={playerName}
+                style={{
+                  background: 'transparent',
+                  border: '2px solid var(--border-strong)',
+                  borderRadius: '999px',
+                  padding: '2px',
+                  display: 'grid',
+                  placeItems: 'center',
+                  flexShrink: 0,
+                }}
               >
                 <UserAvatarBadge
                   name={playerName}
+                  userId={playerId}
                   avatarId={avatarId}
+                  avatarUrl={avatarUrl}
                   isGuest={false}
-                  size={20}
+                  size={32}
                 />
-                <span>{playerName}</span>
               </button>
             )}
           </div>
@@ -1461,10 +1482,18 @@ export function App() {
             {page === 'stats' && (
               <StatsView
                 account={account}
+                playerId={playerId}
                 playerName={playerName}
                 playerRating={playerRating}
                 isGuest={isGuest}
                 avatarId={avatarId}
+                avatarUrl={avatarUrl}
+                onChangeCustomAvatar={(url) => {
+                  setCustomAvatarUrl(url);
+                  if (account) {
+                    setAccount({ ...account, avatarUrl: url });
+                  }
+                }}
                 stats={rankedStats}
                 aiStats={aiStats}
                 matchHistory={matchHistory}
