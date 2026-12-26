@@ -1,28 +1,28 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
-  ArrowRight,
-  Bot,
-  Check,
+  ChevronRight,
+  Crown,
   Edit3,
   Globe,
   GraduationCap,
   Palette,
-  Play,
   Plus,
+  Sparkles,
   Trophy,
   Users,
+  Check,
 } from 'lucide-react';
-import { getRankForRating, RANK_LADDER } from '../engine/auth';
+import { getRankForRating } from '../engine/auth';
 import { BoardSkinId, getBoardSkin } from '../engine/boardThemes';
 import { BOT_ROSTER, BotId, getBotById } from '../engine/bots';
-import { PIECE_DEFS, PIECE_ORDER, PieceType } from '../engine/eos';
+import { createInitialPieces } from '../engine/eos';
 import { KRISTEL_TIERS, KristelLevel } from '../engine/kristel';
 import { OnlineRoom } from '../engine/onlineRooms';
 import { TournamentEvent } from '../engine/tournaments';
 import { isOnlineConfigured } from '../lib/supabase';
 import { BotAvatar } from './BotAvatar';
+import { EosBoard } from './EosBoard';
 import { PieceStyle } from './PieceArt';
-import { MiniPieceToken } from './RulesPanel';
 
 export interface GuestStats {
   gamesPlayed: number;
@@ -86,7 +86,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
 }) => {
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState(playerName);
-  const [inspectedPiece, setInspectedPiece] = useState<PieceType>('SU');
 
   const commitName = () => {
     const trimmed = draftName.trim();
@@ -99,466 +98,489 @@ export const HomeView: React.FC<HomeViewProps> = ({
   };
 
   const activeBot = getBotById(selectedBotId);
-  const pieceDef = PIECE_DEFS[inspectedPiece];
   const currentRank = getRankForRating(playerRating);
-  const rankIdx = RANK_LADDER.findIndex((r) => r.title === currentRank.title);
-  const nextRank = rankIdx > 0 ? RANK_LADDER[rankIdx - 1] : null;
-  const rankProgress = nextRank
-    ? Math.min(
-        100,
-        Math.max(
-          8,
-          Math.round(
-            ((playerRating - currentRank.minRating) /
-              Math.max(1, nextRank.minRating - currentRank.minRating)) *
-              100
-          )
-        )
-      )
-    : 100;
-
-  const waitingRooms = onlineRooms.filter((r) => r.status === 'waiting');
-  const openTournaments = tournaments.filter((t) => t.status !== 'completed');
   const skin = getBoardSkin(boardSkin);
+  const waitingRooms = onlineRooms.filter((r) => r.status === 'waiting');
+  const liveRooms = onlineRooms.filter((r) => r.status === 'playing');
+  const openTournaments = tournaments.filter((t) => t.status !== 'completed');
+
+  const previewPieces = useMemo(() => createInitialPieces(), []);
+  const emptySet = useMemo(() => new Set<number>(), []);
+  const emptyStrSet = useMemo(() => new Set<string>(), []);
 
   return (
     <div
+      className="eos-fade-up"
       style={{
-        maxWidth: '1160px',
+        maxWidth: '1120px',
         margin: '0 auto',
-        padding: '22px 16px 44px',
+        padding: '22px 16px 46px',
         display: 'flex',
         flexDirection: 'column',
         gap: '18px',
       }}
     >
-      {/* ROW 1: CALM HERO + LIVE ARENA */}
+      {/* MAIN STAGE: LIVE SHOWCASE BOARD (LEFT) + SPATIOUS MODE LAUNCHER (RIGHT) */}
       <div className="eos-home-grid">
-        {/* Primary Play Stage */}
+        {/* Left: Alive Tactile Board Showcase */}
         <section
           className="eos-glass"
           style={{
-            borderRadius: '24px',
-            padding: '28px',
+            borderRadius: '22px',
+            padding: '20px',
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'space-between',
-            gap: '24px',
-            position: 'relative',
-            overflow: 'hidden',
+            gap: '14px',
           }}
         >
-          <div
-            aria-hidden="true"
-            style={{
-              position: 'absolute',
-              right: '-32px',
-              top: '-32px',
-              width: '230px',
-              height: '230px',
-              borderRadius: '999px',
-              background:
-                'radial-gradient(circle, rgba(37,99,235,0.22) 0%, rgba(56,189,248,0.09) 50%, transparent 72%)',
-              pointerEvents: 'none',
-            }}
-          />
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <span className="eos-live-dot" />
+              <span style={{ fontSize: '0.86rem', fontWeight: 700, color: 'var(--text)' }}>
+                {isOnlineConfigured ? 'Global Servers Online' : 'Arena Ready'}
+              </span>
+              {(waitingRooms.length > 0 || liveRooms.length > 0) && (
+                <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                  · {waitingRooms.length} open · {liveRooms.length} playing
+                </span>
+              )}
+            </div>
 
-          {/* Top Status Row */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <button
+                onClick={onOpenBoardSkins}
+                className="eos-pill-btn"
+                style={{ padding: '7px 12px', fontSize: '0.8rem', minHeight: '36px' }}
+              >
+                <Palette size={14} color="var(--accent-bright)" />
+                <span>{skin.name}</span>
+              </button>
+              <button
+                onClick={() => onChangePieceStyle(pieceStyle === 'figurine' ? 'disc' : 'figurine')}
+                className="eos-pill-btn"
+                style={{ padding: '7px 12px', fontSize: '0.8rem', minHeight: '36px' }}
+              >
+                {pieceStyle === 'figurine' ? 'Sculpted' : 'Disc'}
+              </button>
+            </div>
+          </div>
+
           <div
+            onClick={() => onOpenOnlineLobby('rooms')}
+            role="button"
+            tabIndex={0}
+            aria-label="Open Online Arena"
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onOpenOnlineLobby('rooms');
+              }
+            }}
             style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: '10px',
-              flexWrap: 'wrap',
               position: 'relative',
+              borderRadius: '16px',
+              overflow: 'hidden',
+              cursor: 'pointer',
+              border: '1px solid var(--border-strong)',
+              boxShadow: 'var(--shadow)',
             }}
           >
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px',
-                  padding: '4px 10px',
-                  borderRadius: '999px',
-                  background: 'var(--gold-soft)',
-                  border: '1px solid var(--border-strong)',
-                  fontSize: '0.73rem',
-                  fontWeight: 700,
-                  color: 'var(--emerald-bright)',
-                }}
-              >
-                <Globe size={12} /> {isOnlineConfigured ? 'Global Online' : 'Live Lobby'}
-              </span>
+            <EosBoard
+              pieces={previewPieces}
+              selectedPieceId={null}
+              lastMove={null}
+              attackKeys={emptySet}
+              advanceKeys={emptySet}
+              capturableTargetIds={emptyStrSet}
+              pieceStyle={pieceStyle}
+              boardSkin={boardSkin}
+              showLabels={false}
+              enablePinchZoom={false}
+              interactive={false}
+            />
+            <div
+              style={{
+                position: 'absolute',
+                left: '14px',
+                bottom: '14px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '9px 15px',
+                borderRadius: '12px',
+                background: 'rgba(7, 13, 25, 0.86)',
+                backdropFilter: 'blur(8px)',
+                border: '1px solid rgba(148, 197, 255, 0.28)',
+                color: '#f8fafc',
+                fontSize: '0.86rem',
+                fontWeight: 700,
+              }}
+            >
+              <span>111 Circles · Ranged Diagonal Captures</span>
+              <ChevronRight size={16} color="#38bdf8" />
+            </div>
+          </div>
+        </section>
 
-              {isGuest && editingName ? (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    commitName();
-                  }}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
-                >
-                  <input
-                    value={draftName}
-                    onChange={(e) => setDraftName(e.target.value)}
-                    maxLength={20}
-                    autoFocus
-                    style={{
-                      background: 'var(--bg-elev)',
-                      color: 'var(--text)',
-                      border: '1px solid var(--gold)',
-                      borderRadius: '8px',
-                      padding: '3px 8px',
-                      fontSize: '0.82rem',
-                      width: '126px',
-                      outline: 'none',
+        {/* Right: Clean, High-Contrast Mode Launcher */}
+        <section
+          className="eos-glass"
+          style={{
+            borderRadius: '22px',
+            padding: '24px',
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'space-between',
+            gap: '18px',
+          }}
+        >
+          {/* Identity Bar */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
+            <div>
+              <h1 style={{ margin: 0, fontSize: 'clamp(1.65rem, 2.8vw, 2.2rem)', fontWeight: 800, lineHeight: 1.08 }}>
+                Play EOS Chess
+              </h1>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '5px', fontSize: '0.9rem', color: 'var(--text-muted)' }}>
+                {isGuest && editingName ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      commitName();
                     }}
-                  />
-                  <button
-                    type="submit"
-                    aria-label="Save guest name"
-                    style={{
-                      background: 'var(--accent)',
-                      color: '#fff',
-                      border: 'none',
-                      borderRadius: '7px',
-                      width: '24px',
-                      height: '24px',
-                      display: 'grid',
-                      placeItems: 'center',
-                    }}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
                   >
-                    <Check size={12} />
-                  </button>
-                </form>
-              ) : (
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-                  <span style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--text-muted)' }}>
-                    {playerName}
-                  </span>
-                  {isGuest && (
-                    <button
-                      onClick={() => {
-                        setDraftName(playerName);
-                        setEditingName(true);
-                      }}
-                      aria-label="Rename guest"
+                    <input
+                      value={draftName}
+                      onChange={(e) => setDraftName(e.target.value)}
+                      maxLength={20}
+                      autoFocus
                       style={{
-                        background: 'transparent',
-                        border: 'none',
-                        color: 'var(--text-muted)',
-                        padding: '2px',
-                        display: 'grid',
-                        placeItems: 'center',
+                        background: 'var(--bg-elev)',
+                        color: 'var(--text)',
+                        border: '1px solid var(--accent)',
+                        borderRadius: '8px',
+                        padding: '5px 10px',
+                        fontSize: '0.88rem',
+                        width: '145px',
+                        outline: 'none',
                       }}
+                    />
+                    <button
+                      type="submit"
+                      aria-label="Save name"
+                      className="eos-cta-primary"
+                      style={{ borderRadius: '8px', width: '32px', height: '32px', display: 'grid', placeItems: 'center' }}
                     >
-                      <Edit3 size={12} />
+                      <Check size={14} />
                     </button>
-                  )}
-                </div>
-              )}
+                  </form>
+                ) : (
+                  <>
+                    <span>Welcome, <strong style={{ color: 'var(--text)' }}>{playerName}</strong></span>
+                    {isGuest ? (
+                      <button
+                        onClick={() => {
+                          setDraftName(playerName);
+                          setEditingName(true);
+                        }}
+                        aria-label="Edit guest name"
+                        style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', padding: '4px', display: 'grid', placeItems: 'center' }}
+                      >
+                        <Edit3 size={14} />
+                      </button>
+                    ) : (
+                      <span className="mono" style={{ color: 'var(--emerald-bright)', fontWeight: 700 }}>
+                        · {playerRating} ({currentRank.title})
+                      </span>
+                    )}
+                  </>
+                )}
+              </div>
             </div>
 
             {isGuest && (
               <button
                 onClick={onOpenAuth}
                 className="eos-pill-btn"
-                style={{ padding: '5px 12px', fontSize: '0.76rem', color: 'var(--gold)' }}
+                style={{ padding: '9px 14px', minHeight: '40px', fontSize: '0.85rem', color: 'var(--gold)' }}
               >
                 Sign In
               </button>
             )}
           </div>
 
-          {/* Headline */}
-          <div style={{ position: 'relative' }}>
-            <h1
-              style={{
-                margin: '0 0 8px',
-                fontSize: 'clamp(2.1rem, 3.6vw, 2.9rem)',
-                fontWeight: 800,
-                lineHeight: 1.05,
-              }}
-            >
-              Play EOS Philippine Chess.
-            </h1>
-            <p
-              style={{
-                margin: 0,
-                color: 'var(--text-muted)',
-                fontSize: '0.96rem',
-                lineHeight: 1.5,
-                maxWidth: '420px',
-              }}
-            >
-              111 circles, ranged diagonal strikes, and tactical jumping. Challenge real players or sharpen your skills offline.
-            </p>
-          </div>
-
-          {/* Clear 3-Choice Action Hierarchy */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', position: 'relative' }}>
+          {/* 4 Big Tactile Mode Cards */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
             <button
               onClick={() => onOpenOnlineLobby('rooms')}
-              className="eos-cta-primary"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '10px',
-                borderRadius: '14px',
-                padding: '15px 22px',
-                fontWeight: 800,
-                fontSize: '1.02rem',
-              }}
+              className="eos-mode-card is-primary"
             >
-              <Globe size={18} /> Play Online
-            </button>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '9px' }}>
-              <button
-                onClick={onPlayVsBot}
-                className="eos-pill-btn"
-                style={{ padding: '11px 12px', fontSize: '0.86rem', justifyContent: 'center' }}
-              >
-                <BotAvatar botId={activeBot.id} size={20} />
-                <span>Play vs {activeBot.name}</span>
-              </button>
-              <button
-                onClick={onPlayPassAndPlay}
-                className="eos-pill-btn"
-                style={{ padding: '11px 12px', fontSize: '0.86rem', justifyContent: 'center' }}
-              >
-                <Users size={15} color="var(--accent-bright)" />
-                <span>2-Player Local</span>
-              </button>
-            </div>
-          </div>
-        </section>
-
-        {/* Live Tables & Quick Challenge Card */}
-        <section
-          className="eos-glass"
-          style={{
-            borderRadius: '24px',
-            padding: '24px',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            gap: '16px',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <div>
-              <h2 style={{ margin: 0, fontSize: '1.04rem', fontWeight: 800 }}>Live Lobby</h2>
-              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-                Jump into an open match or start one in 1 tap
-              </div>
-            </div>
-            <button
-              onClick={() => onOpenOnlineLobby('rooms')}
-              className="eos-pill-btn"
-              style={{ padding: '6px 11px', fontSize: '0.76rem', color: 'var(--emerald-bright)' }}
-            >
-              See All ({waitingRooms.length + openTournaments.length})
-            </button>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', flex: 1, justifyContent: 'center' }}>
-            {waitingRooms.slice(0, 2).map((room) => {
-              const isMine = room.hostId === playerId;
-              return (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
                 <div
-                  key={room.id}
                   style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '10px',
-                    padding: '11px 14px',
-                    borderRadius: '14px',
-                    border: '1px solid var(--border-strong)',
-                    background: 'var(--bg-elev)',
+                    width: '44px',
+                    height: '44px',
+                    borderRadius: '12px',
+                    background: 'rgba(255,255,255,0.16)',
+                    display: 'grid',
+                    placeItems: 'center',
+                    flexShrink: 0,
                   }}
                 >
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontWeight: 800, fontSize: '0.9rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {room.hostName} ({room.hostRating})
-                    </div>
-                    <div className="mono" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                      1v1 · {room.minutes} | {room.increment}
-                    </div>
-                  </div>
-                  <button
-                    onClick={() => (isMine ? onOpenOnlineLobby('rooms') : onJoinOnlineRoom(room))}
-                    className={isMine ? 'eos-pill-btn' : 'eos-cta-primary'}
-                    style={{
-                      borderRadius: '10px',
-                      padding: '7px 14px',
-                      fontWeight: 800,
-                      fontSize: '0.78rem',
-                      flexShrink: 0,
-                    }}
-                  >
-                    {isMine ? 'Waiting' : 'Join'}
-                  </button>
+                  <Globe size={22} color="#ffffff" />
                 </div>
-              );
-            })}
-
-            {openTournaments.slice(0, waitingRooms.length > 0 ? 1 : 2).map((ev) => (
-              <div
-                key={ev.id}
-                onClick={() => onOpenOnlineLobby('tournaments')}
-                className="eos-bento-interactive"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '10px',
-                  padding: '11px 14px',
-                  borderRadius: '14px',
-                  border: '1px solid var(--border)',
-                  background: 'var(--bg-elev)',
-                  cursor: 'pointer',
-                }}
-              >
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontWeight: 800, fontSize: '0.9rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {ev.title}
+                <div>
+                  <div style={{ fontSize: '1.06rem', fontWeight: 800 }}>Play Online</div>
+                  <div style={{ fontSize: '0.84rem', opacity: 0.9 }}>
+                    {waitingRooms.length > 0
+                      ? `${waitingRooms.length} open table${waitingRooms.length === 1 ? '' : 's'} waiting now`
+                      : 'Challenge real players in rated 1v1 matches'}
                   </div>
-                  <div className="mono" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                    {ev.format} · {ev.timeLabel} · {ev.participants.length} players
-                  </div>
-                </div>
-                <span className="mono" style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--emerald-bright)' }}>
-                  {ev.status === 'active' ? `Rd ${ev.currentRound}` : 'Open'}
-                </span>
-              </div>
-            ))}
-
-            {waitingRooms.length === 0 && openTournaments.length === 0 && (
-              <div
-                style={{
-                  padding: '16px',
-                  borderRadius: '14px',
-                  border: '1px dashed var(--border-strong)',
-                  background: 'var(--bg-elev)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '10px',
-                }}
-              >
-                <div style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>
-                  No waiting 1v1 tables right now. Host one with a single tap:
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '7px' }}>
-                  {[
-                    { label: '3 | 2 Blitz', min: 3, inc: 2 },
-                    { label: '5 | 3 Rapid', min: 5, inc: 3 },
-                    { label: '10 min', min: 10, inc: 0 },
-                  ].map((c) => (
-                    <button
-                      key={c.label}
-                      onClick={() => onQuickHostOnline(c.min, c.inc)}
-                      className="eos-pill-btn mono"
-                      style={{ padding: '9px 6px', fontSize: '0.76rem', color: 'var(--emerald-bright)' }}
-                    >
-                      <Plus size={12} /> {c.label}
-                    </button>
-                  ))}
                 </div>
               </div>
-            )}
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-            <button
-              onClick={() => onQuickHostOnline(5, 3)}
-              className="eos-pill-btn"
-              style={{ padding: '10px', fontSize: '0.82rem', color: 'var(--emerald-bright)' }}
-            >
-              <Plus size={14} /> Host 1v1
+              <ChevronRight size={20} />
             </button>
+
+            <button
+              onClick={onPlayVsBot}
+              className="eos-mode-card"
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+                <BotAvatar botId={activeBot.id} size={44} />
+                <div>
+                  <div style={{ fontSize: '1rem', fontWeight: 800 }}>Play vs {activeBot.name}</div>
+                  <div style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>
+                    Sparring AI · {activeBot.rating} Elo · Works offline
+                  </div>
+                </div>
+              </div>
+              <ChevronRight size={19} color="var(--text-muted)" />
+            </button>
+
             <button
               onClick={() => onOpenOnlineLobby('tournaments')}
-              className="eos-pill-btn"
-              style={{ padding: '10px', fontSize: '0.82rem' }}
+              className="eos-mode-card"
             >
-              <Trophy size={14} color="var(--gold)" /> Tournaments
+              <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+                <div
+                  style={{
+                    width: '44px',
+                    height: '44px',
+                    borderRadius: '12px',
+                    background: 'var(--gold-soft)',
+                    display: 'grid',
+                    placeItems: 'center',
+                    flexShrink: 0,
+                  }}
+                >
+                  <Trophy size={21} color="var(--gold)" />
+                </div>
+                <div>
+                  <div style={{ fontSize: '1rem', fontWeight: 800 }}>Tournaments</div>
+                  <div style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>
+                    {openTournaments.length > 0
+                      ? `${openTournaments.length} active Swiss & Knockout bracket${openTournaments.length === 1 ? '' : 's'}`
+                      : 'Host Swiss or Knockout brackets with friends'}
+                  </div>
+                </div>
+              </div>
+              <ChevronRight size={19} color="var(--text-muted)" />
+            </button>
+
+            <button
+              onClick={onOpenLearn}
+              className="eos-mode-card"
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+                <div
+                  style={{
+                    width: '44px',
+                    height: '44px',
+                    borderRadius: '12px',
+                    background: 'var(--emerald-soft)',
+                    display: 'grid',
+                    placeItems: 'center',
+                    flexShrink: 0,
+                  }}
+                >
+                  <GraduationCap size={21} color="var(--emerald-bright)" />
+                </div>
+                <div>
+                  <div style={{ fontSize: '1rem', fontWeight: 800 }}>Academy &amp; Puzzles</div>
+                  <div style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>
+                    Guided steps, daily tactical puzzles &amp; sandbox
+                  </div>
+                </div>
+              </div>
+              <ChevronRight size={19} color="var(--text-muted)" />
             </button>
           </div>
         </section>
       </div>
 
-      {/* ROW 2: 3 CALM DISCOVERY CARDS */}
-      <div className="eos-home-tri">
-        {/* Card 1: AI Partner Selector */}
+      {/* ROW 2: CLEAN TWO-PANEL STRIP (LIVE TABLES + AI / PASS-AND-PLAY PICKER) */}
+      <div className="eos-home-grid">
+        {/* Open 1v1 Quick Join / Quick Host */}
         <section
           className="eos-glass"
           style={{
             borderRadius: '20px',
-            padding: '20px',
+            padding: '20px 22px',
             display: 'flex',
             flexDirection: 'column',
-            justifyContent: 'space-between',
+            gap: '14px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+            <h2 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800 }}>Open 1v1 Tables</h2>
+            <button
+              onClick={() => onOpenOnlineLobby('leaderboard')}
+              className="eos-pill-btn"
+              style={{ padding: '7px 12px', fontSize: '0.8rem', minHeight: '36px' }}
+            >
+              <Crown size={14} color="var(--gold)" /> Leaderboard
+            </button>
+          </div>
+
+          {waitingRooms.length > 0 ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {waitingRooms.slice(0, 3).map((room) => {
+                const isMine = room.hostId === playerId;
+                return (
+                  <div
+                    key={room.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '12px',
+                      padding: '11px 14px',
+                      borderRadius: '14px',
+                      border: '1px solid var(--border-strong)',
+                      background: 'var(--bg-elev)',
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: 800, fontSize: '0.94rem' }}>
+                        {room.hostName} <span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>({room.hostRating})</span>
+                      </div>
+                      <div className="mono" style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                        {room.minutes} | {room.increment} · Open Seat
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => (isMine ? onOpenOnlineLobby('rooms') : onJoinOnlineRoom(room))}
+                      className={isMine ? 'eos-pill-btn' : 'eos-cta-primary'}
+                      style={{ minHeight: '40px', padding: '8px 18px', borderRadius: '10px', fontWeight: 800, fontSize: '0.86rem' }}
+                    >
+                      {isMine ? 'Waiting' : 'Join'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
+              {[
+                { label: '3 | 2 Blitz', min: 3, inc: 2 },
+                { label: '5 | 3 Rapid', min: 5, inc: 3 },
+                { label: '10 min', min: 10, inc: 0 },
+              ].map((c) => (
+                <button
+                  key={c.label}
+                  onClick={() => onQuickHostOnline(c.min, c.inc)}
+                  className="eos-pill-btn"
+                  style={{ minHeight: '46px', padding: '10px 8px', fontSize: '0.84rem', color: 'var(--emerald-bright)' }}
+                >
+                  <Plus size={14} /> {c.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* AI Partner Selector & Local 2P / Profile Shortcut */}
+        <section
+          className="eos-glass"
+          style={{
+            borderRadius: '20px',
+            padding: '20px 22px',
+            display: 'flex',
+            flexDirection: 'column',
             gap: '12px',
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', fontWeight: 800, fontSize: '0.96rem' }}>
-              <Bot size={16} color="var(--accent-bright)" /> AI Partner
-            </span>
-            <span className="mono" style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-              {activeBot.name} · {activeBot.rating}
-            </span>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+            <h2 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800 }}>Choose AI Opponent</h2>
+            <div style={{ display: 'flex', gap: '6px' }}>
+              <button
+                onClick={onPlayPassAndPlay}
+                className="eos-pill-btn"
+                style={{ padding: '7px 12px', minHeight: '36px', fontSize: '0.8rem' }}
+              >
+                <Users size={14} /> 2P Local
+              </button>
+              <button
+                onClick={onOpenProfile}
+                className="eos-pill-btn"
+                style={{ padding: '7px 12px', minHeight: '36px', fontSize: '0.8rem' }}
+              >
+                <Sparkles size={14} color="var(--gold)" /> {stats.wins}W · {stats.losses}L
+              </button>
+            </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
             {BOT_ROSTER.map((bot) => {
               const selected = bot.id === selectedBotId;
               return (
                 <button
                   key={bot.id}
                   onClick={() => onSelectBotId(bot.id)}
-                  title={`${bot.name} (${bot.rating})`}
                   style={{
                     display: 'flex',
-                    flexDirection: 'column',
                     alignItems: 'center',
-                    gap: '4px',
-                    padding: '8px 4px',
-                    borderRadius: '11px',
+                    gap: '9px',
+                    minHeight: '48px',
+                    padding: '8px 10px',
+                    borderRadius: '12px',
+                    textAlign: 'left',
                     border: selected ? '1.5px solid var(--emerald-bright)' : '1px solid var(--border)',
                     background: selected ? 'var(--gold-soft)' : 'var(--bg-elev)',
                     color: 'var(--text)',
                   }}
                 >
-                  <BotAvatar botId={bot.id} size={26} />
-                  <span style={{ fontSize: '0.72rem', fontWeight: selected ? 800 : 600 }}>
-                    {bot.name}
-                  </span>
+                  <BotAvatar botId={bot.id} size={28} />
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: '0.84rem', fontWeight: selected ? 800 : 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {bot.name}
+                    </div>
+                    <div className="mono" style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
+                      {bot.rating}
+                    </div>
+                  </div>
                 </button>
               );
             })}
           </div>
 
           {selectedBotId === 'kristel' && (
-            <div style={{ display: 'flex', gap: '4px' }}>
+            <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
               {KRISTEL_TIERS.map((t) => (
                 <button
                   key={t.level}
                   onClick={() => onSelectKristelLevel(t.level)}
                   style={{
                     flex: 1,
-                    padding: '4px 2px',
-                    borderRadius: '7px',
-                    border: kristelLevel === t.level ? '1px solid var(--emerald-bright)' : '1px solid var(--border)',
+                    minHeight: '34px',
+                    padding: '5px 8px',
+                    borderRadius: '9px',
+                    border: kristelLevel === t.level ? '1.5px solid var(--emerald-bright)' : '1px solid var(--border)',
                     background: kristelLevel === t.level ? 'var(--gold-soft)' : 'var(--bg-elev)',
                     color: 'var(--text)',
-                    fontSize: '0.67rem',
-                    fontWeight: kristelLevel === t.level ? 800 : 500,
+                    fontSize: '0.78rem',
+                    fontWeight: kristelLevel === t.level ? 800 : 600,
                   }}
                 >
                   {t.label}
@@ -566,145 +588,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
               ))}
             </div>
           )}
-
-          <button
-            onClick={onPlayVsBot}
-            className="eos-pill-btn"
-            style={{ width: '100%', padding: '9px 12px', fontSize: '0.82rem' }}
-          >
-            <Play size={13} /> Start Match vs {activeBot.name}
-          </button>
-        </section>
-
-        {/* Card 2: Learn, Pieces & Skins */}
-        <section
-          className="eos-glass"
-          style={{
-            borderRadius: '20px',
-            padding: '20px',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            gap: '12px',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', fontWeight: 800, fontSize: '0.96rem' }}>
-              <GraduationCap size={16} color="var(--gold)" /> {pieceDef.name}
-            </span>
-            <div style={{ display: 'flex', gap: '4px' }}>
-              <button
-                onClick={onOpenBoardSkins}
-                className="eos-pill-btn"
-                title={`Board Theme: ${skin.name}`}
-                style={{ padding: '4px 9px', fontSize: '0.7rem', color: 'var(--emerald-bright)' }}
-              >
-                <Palette size={11} /> {skin.name.split(' ')[0]}
-              </button>
-              <button
-                onClick={() => onChangePieceStyle(pieceStyle === 'figurine' ? 'disc' : 'figurine')}
-                className="eos-pill-btn"
-                style={{ padding: '4px 9px', fontSize: '0.7rem' }}
-              >
-                {pieceStyle === 'figurine' ? 'Sculpted' : 'Disc'}
-              </button>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: '4px', overflowX: 'auto' }}>
-            {PIECE_ORDER.map((code) => {
-              const active = code === inspectedPiece;
-              return (
-                <button
-                  key={code}
-                  onClick={() => setInspectedPiece(code)}
-                  title={PIECE_DEFS[code].name}
-                  style={{
-                    padding: '4px',
-                    borderRadius: '10px',
-                    border: active ? '1.5px solid var(--emerald-bright)' : '1.5px solid transparent',
-                    background: active ? 'var(--bg-elev)' : 'transparent',
-                    display: 'grid',
-                    placeItems: 'center',
-                  }}
-                >
-                  <MiniPieceToken type={code} pieceStyle={pieceStyle} boardSkin={boardSkin} size={29} />
-                </button>
-              );
-            })}
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-            <span className="mono" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-              {pieceDef.points} pts · Step {pieceDef.stepLabel} · Rng {pieceDef.captureRange}
-            </span>
-            <button
-              onClick={onOpenLearn}
-              className="eos-pill-btn"
-              style={{ padding: '7px 11px', fontSize: '0.76rem', color: 'var(--accent-bright)' }}
-            >
-              Academy <ArrowRight size={13} />
-            </button>
-          </div>
-        </section>
-
-        {/* Card 3: Rank & Leaderboard */}
-        <section
-          onClick={onOpenProfile}
-          className="eos-glass eos-bento-interactive"
-          style={{
-            borderRadius: '20px',
-            padding: '20px',
-            cursor: 'pointer',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            gap: '12px',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontWeight: 800, fontSize: '0.96rem' }}>
-              {isGuest ? 'Guest Profile' : currentRank.title}
-            </span>
-            <span className="mono" style={{ fontSize: '0.86rem', fontWeight: 800, color: 'var(--emerald-bright)' }}>
-              {isGuest ? 'Unrated' : `${playerRating} Elo`}
-            </span>
-          </div>
-
-          <div>
-            <div style={{ height: '7px', borderRadius: '999px', background: 'var(--bg-elev)', overflow: 'hidden', marginBottom: '7px' }}>
-              <div
-                style={{
-                  width: `${isGuest ? 20 : rankProgress}%`,
-                  height: '100%',
-                  background: 'linear-gradient(90deg, var(--accent), var(--emerald-bright))',
-                  borderRadius: '999px',
-                }}
-              />
-            </div>
-            <div className="mono" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-              {isGuest
-                ? 'Sign in for global Elo & cloud history'
-                : nextRank
-                  ? `Next: ${nextRank.title} (${nextRank.minRating}+)`
-                  : 'Highest EOS Rank'}
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span className="mono" style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-              {stats.gamesPlayed} online · {stats.wins}W {stats.draws}D {stats.losses}L
-            </span>
-            <span
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenOnlineLobby('leaderboard');
-              }}
-              style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--gold)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-            >
-              Rankings <ArrowRight size={12} />
-            </span>
-          </div>
         </section>
       </div>
     </div>

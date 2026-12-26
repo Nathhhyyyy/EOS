@@ -476,17 +476,17 @@ export const EosBoard: React.FC<EosBoardProps> = React.memo(({
       {/* Coordinate labels */}
       <g
         fill={skin.coordFill}
-        fontSize="10.5"
-        fontWeight="700"
+        fontSize="12"
+        fontWeight="800"
         fontFamily="JetBrains Mono, monospace"
       >
         {colLabels.map((c) => (
-          <text key={c.label} x={c.x} y={561} textAnchor="middle">
+          <text key={c.label} x={c.x} y={562} textAnchor="middle">
             {c.label}
           </text>
         ))}
         {rowLabels.map((r) => (
-          <text key={r.label} x={-9} y={r.y + 3.5} textAnchor="middle">
+          <text key={r.label} x={-9.5} y={r.y + 4} textAnchor="middle">
             {r.label}
           </text>
         ))}
@@ -578,10 +578,10 @@ export const EosBoard: React.FC<EosBoardProps> = React.memo(({
               <circle
                 cx={x}
                 cy={y}
-                r={isHoveredDest ? 9.5 : 7.5}
-                fill="#d9a21b"
-                stroke="#8a6408"
-                strokeWidth={1.6}
+                r={isHoveredDest ? 11.5 : 9.2}
+                fill="#e8b62c"
+                stroke="#785305"
+                strokeWidth={1.8}
               />
             )}
 
@@ -590,11 +590,11 @@ export const EosBoard: React.FC<EosBoardProps> = React.memo(({
               <circle
                 cx={x}
                 cy={y}
-                r={isHoveredDest ? 12 : 10.5}
-                fill="rgba(15, 106, 59, 0.12)"
-                stroke="#0f6a3b"
-                strokeWidth={2.5}
-                strokeDasharray="4 3"
+                r={isHoveredDest ? 14 : 12.2}
+                fill="rgba(16, 185, 129, 0.16)"
+                stroke="#0f766e"
+                strokeWidth={2.8}
+                strokeDasharray="4.5 3"
               />
             )}
 

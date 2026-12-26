@@ -249,7 +249,10 @@ export const TournamentsView: React.FC<TournamentsViewProps> = ({
   );
 
   return (
-    <div style={{ maxWidth: '1120px', margin: '0 auto', padding: '20px 16px 40px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+    <div
+      className="eos-fade-up"
+      style={{ maxWidth: '1120px', margin: '0 auto', padding: '20px 16px 40px', display: 'flex', flexDirection: 'column', gap: '16px' }}
+    >
       {/* Streamlined Segmented Header */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
@@ -318,14 +321,15 @@ export const TournamentsView: React.FC<TournamentsViewProps> = ({
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
-                    gap: '6px',
-                    padding: '6px 11px',
-                    borderRadius: '8px',
+                    gap: '7px',
+                    minHeight: '38px',
+                    padding: '7px 13px',
+                    borderRadius: '9px',
                     border: 'none',
                     background: active ? 'var(--bg-card-hover)' : 'transparent',
                     color: active ? 'var(--text)' : 'var(--text-muted)',
                     fontWeight: active ? 800 : 600,
-                    fontSize: '0.8rem',
+                    fontSize: '0.86rem',
                   }}
                 >
                   <span style={{ color: active ? 'var(--emerald-bright)' : undefined, display: 'grid', placeItems: 'center' }}>
@@ -358,11 +362,12 @@ export const TournamentsView: React.FC<TournamentsViewProps> = ({
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '6px',
-                borderRadius: '10px',
-                padding: '9px 15px',
+                gap: '7px',
+                minHeight: '42px',
+                borderRadius: '11px',
+                padding: '9px 16px',
                 fontWeight: 800,
-                fontSize: '0.83rem',
+                fontSize: '0.88rem',
               }}
             >
               <Plus size={15} />

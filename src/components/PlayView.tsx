@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeftRight,
   Bot,
+  ChevronDown,
   Eye,
   Flag,
   Globe,
@@ -9,6 +10,7 @@ import {
   Lightbulb,
   Maximize2,
   Minimize2,
+  MoreHorizontal,
   Palette,
   RotateCcw,
   RotateCw,
@@ -211,6 +213,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
   });
   const [highlightType, setHighlightType] = useState<PieceType | null>(null);
   const [spotlightOpen, setSpotlightOpen] = useState<boolean>(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState<boolean>(false);
   const [inspectedPiece, setInspectedPiece] = useState<Piece | null>(null);
 
   const [activeTab, setActiveTab] = useState<'moves' | 'chat' | 'match' | 'rules'>('moves');
@@ -1584,26 +1587,27 @@ export const PlayView: React.FC<PlayViewProps> = ({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: '8px',
-          padding: '8px 12px',
-          borderRadius: '12px',
-          border: isTurn ? '1.5px solid var(--gold)' : '1px solid var(--border)',
+          gap: '10px',
+          padding: '9px 14px',
+          borderRadius: '14px',
+          border: isTurn ? '1.5px solid var(--accent-hover)' : '1px solid var(--border)',
+          boxShadow: isTurn ? '0 0 0 2px var(--gold-soft)' : undefined,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
           {isBot ? (
-            <BotAvatar botId={activeBot.id} size={30} />
+            <BotAvatar botId={activeBot.id} size={36} />
           ) : (
             <UserAvatarBadge
               name={displayName}
               avatarId={isRemoteOpp ? 2 : avatarId}
               isGuest={mode === 'local' ? true : isGuest && !isRemoteOpp}
-              size={30}
+              size={36}
             />
           )}
 
           <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
               <button
                 type="button"
                 onClick={() => canInspect && onInspectPlayer(displayName)}
@@ -1612,15 +1616,15 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   border: 'none',
                   padding: 0,
                   color: 'inherit',
-                  fontWeight: 700,
-                  fontSize: '0.88rem',
+                  fontWeight: 800,
+                  fontSize: '0.96rem',
                   cursor: canInspect ? 'pointer' : 'default',
                 }}
               >
                 {displayName}
               </button>
               {ratingBadge && (
-                <span className="mono" style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                <span className="mono" style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
                   ({ratingBadge})
                 </span>
               )}
@@ -1630,24 +1634,25 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
-                    gap: '3px',
-                    fontSize: '0.66rem',
-                    color: isOpponentOnline ? 'var(--emerald-bright)' : '#fca5a5',
+                    gap: '4px',
+                    fontSize: '0.74rem',
+                    fontWeight: 700,
+                    color: isOpponentOnline ? '#4ade80' : '#fca5a5',
                   }}
                 >
-                  {isOpponentOnline ? <Wifi size={10} /> : <WifiOff size={10} />}
-                  {isOpponentOnline ? 'Online' : opponentAwaySec > 0 ? `Away ${opponentAwaySec}s` : 'Connecting'}
+                  {isOpponentOnline ? <Wifi size={12} /> : <WifiOff size={12} />}
+                  {isOpponentOnline ? 'Live' : opponentAwaySec > 0 ? `Away ${opponentAwaySec}s` : 'Connecting'}
                 </span>
               )}
               {delta > 0 && (
-                <span className="mono" style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--emerald-bright)' }}>
+                <span className="mono" style={{ fontSize: '0.78rem', fontWeight: 800, color: 'var(--emerald-bright)' }}>
                   +{delta}
                 </span>
               )}
             </div>
 
             {captured.length > 0 && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '1px', marginTop: '2px', overflowX: 'auto' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '2px', marginTop: '3px', overflowX: 'auto' }}>
                 {captured.map((ct, idx) => (
                   <MiniPieceToken
                     key={idx}
@@ -1655,7 +1660,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     side={isRed ? 'blue' : 'red'}
                     pieceStyle={pieceStyle}
                     boardSkin={boardSkin}
-                    size={15}
+                    size={17}
                   />
                 ))}
               </div>
@@ -1667,13 +1672,15 @@ export const PlayView: React.FC<PlayViewProps> = ({
           <div
             className="mono"
             style={{
-              padding: '4px 10px',
-              borderRadius: '8px',
-              background: 'var(--bg-elev)',
-              border: isTurn ? '1px solid var(--gold)' : '1px solid var(--border)',
-              fontSize: '0.96rem',
+              padding: '6px 13px',
+              minWidth: '82px',
+              textAlign: 'center',
+              borderRadius: '10px',
+              background: isTurn ? (lowClock ? 'rgba(225,29,72,0.22)' : 'var(--accent)') : 'var(--bg-elev)',
+              border: isTurn ? '1px solid rgba(255,255,255,0.24)' : '1px solid var(--border)',
+              fontSize: '1.16rem',
               fontWeight: 800,
-              color: isTurn ? (lowClock ? '#fca5a5' : 'var(--text)') : 'var(--text-muted)',
+              color: isTurn ? '#ffffff' : 'var(--text-muted)',
               flexShrink: 0,
             }}
           >
@@ -2168,81 +2175,181 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
           {agreementBanner}
 
-          {/* Clean 5-Button Phone Action Bar directly under the board */}
-          <div className="eos-mobile-only-bar">
+          {/* Clear 44px+ Phone Action Bar directly under the board */}
+          <div className="eos-mobile-only-bar" style={{ gap: '8px' }}>
             <button
               onClick={handleEndTurnClick}
               disabled={!boardInteractive || !canEndTurn(gameState)}
+              className={boardInteractive && canEndTurn(gameState) ? 'eos-cta-primary' : 'eos-pill-btn'}
               style={{
-                flex: 1.35,
-                padding: '9px 10px',
-                borderRadius: '11px',
-                border: 'none',
-                background:
-                  boardInteractive && canEndTurn(gameState) ? 'var(--accent)' : 'var(--bg-elev)',
-                color:
-                  boardInteractive && canEndTurn(gameState) ? '#fff' : 'var(--text-muted)',
+                flex: 1.4,
+                minHeight: '44px',
+                padding: '10px 12px',
+                borderRadius: '12px',
                 fontWeight: 800,
-                fontSize: '0.8rem',
-                opacity: boardInteractive && canEndTurn(gameState) ? 1 : 0.52,
+                fontSize: '0.88rem',
+                opacity: boardInteractive && canEndTurn(gameState) ? 1 : 0.55,
               }}
             >
               End Turn
             </button>
             <button
-              onClick={handleToggleLandscape}
-              className="eos-pill-btn"
-              title="Landscape Fullscreen View (Larger Board & Pieces)"
-              style={{
-                padding: '8px 10px',
-                fontSize: '0.74rem',
-                color: landscapeMode ? 'var(--emerald-bright)' : 'var(--accent-bright)',
-                borderColor: landscapeMode ? 'var(--emerald-bright)' : 'rgba(59,130,246,0.45)',
-                gap: '4px',
-              }}
-            >
-              <RotateCw size={13} />
-              <span>Wide</span>
-            </button>
-            <button
-              onClick={() => setSpotlightOpen((v) => !v)}
-              className="eos-pill-btn"
-              title="Piece Finder & Magnifier"
-              style={{
-                padding: '8px 10px',
-                fontSize: '0.74rem',
-                color: spotlightOpen || highlightType ? 'var(--emerald-bright)' : undefined,
-                borderColor: spotlightOpen || highlightType ? 'var(--emerald-bright)' : undefined,
-              }}
-            >
-              <Search size={13} />
-              <span>Find</span>
-            </button>
-            <button
               onClick={handleUndo}
               disabled={isSpectator || isBotAnimating || gameState.history.length === 0 || Boolean(gameState.result) || Boolean(pendingUndoRequest)}
               className="eos-pill-btn"
-              title="Request Undo"
               style={{
-                padding: '8px 10px',
-                fontSize: '0.74rem',
+                minHeight: '44px',
+                padding: '9px 13px',
+                fontSize: '0.84rem',
                 opacity:
                   isSpectator || isBotAnimating || gameState.history.length === 0 || Boolean(gameState.result) || Boolean(pendingUndoRequest)
                     ? 0.45
                     : 1,
               }}
             >
-              <Undo2 size={14} />
+              <Undo2 size={16} />
+              <span>Undo</span>
             </button>
             <button
-              onClick={() => setFlipped((f) => !f)}
-              title="Flip board"
+              onClick={handleToggleLandscape}
               className="eos-pill-btn"
-              style={{ padding: '8px 10px', fontSize: '0.74rem' }}
+              style={{
+                minHeight: '44px',
+                padding: '9px 13px',
+                fontSize: '0.84rem',
+                color: landscapeMode ? 'var(--emerald-bright)' : 'var(--accent-bright)',
+                borderColor: landscapeMode ? 'var(--emerald-bright)' : 'rgba(59,130,246,0.4)',
+              }}
             >
-              <ArrowLeftRight size={14} />
+              <RotateCw size={15} />
+              <span>Wide</span>
+            </button>
+            <button
+              onClick={() => setMobileMoreOpen((v) => !v)}
+              className="eos-pill-btn"
+              aria-expanded={mobileMoreOpen}
+              style={{
+                minHeight: '44px',
+                padding: '9px 12px',
+                fontSize: '0.84rem',
+                color: mobileMoreOpen ? 'var(--emerald-bright)' : undefined,
+                borderColor: mobileMoreOpen ? 'var(--emerald-bright)' : undefined,
+              }}
+            >
+              {mobileMoreOpen ? <ChevronDown size={16} /> : <MoreHorizontal size={16} />}
+              <span>More</span>
             </button>
           </div>
+
+          {/* Spacious Expandable Phone Tools Drawer */}
+          {mobileMoreOpen && (
+            <div
+              className="eos-glass eos-fade-up"
+              style={{
+                borderRadius: '14px',
+                padding: '10px',
+                display: 'grid',
+                gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                gap: '8px',
+              }}
+            >
+              <button
+                onClick={() => {
+                  setFlipped((f) => !f);
+                  setMobileMoreOpen(false);
+                }}
+                className="eos-pill-btn"
+                style={{ minHeight: '42px', fontSize: '0.8rem', padding: '8px 6px' }}
+              >
+                <ArrowLeftRight size={15} /> Flip
+              </button>
+              <button
+                onClick={() => {
+                  setSpotlightOpen((v) => !v);
+                  setMobileMoreOpen(false);
+                }}
+                className="eos-pill-btn"
+                style={{
+                  minHeight: '42px',
+                  fontSize: '0.8rem',
+                  padding: '8px 6px',
+                  color: spotlightOpen || highlightType ? 'var(--emerald-bright)' : undefined,
+                }}
+              >
+                <Search size={15} /> Find Piece
+              </button>
+              <button
+                onClick={() => {
+                  handleCoachHint();
+                  setMobileMoreOpen(false);
+                }}
+                disabled={!boardInteractive || gameState.phase !== 'IDLE' || Boolean(activeTournamentMatch)}
+                className="eos-pill-btn"
+                style={{
+                  minHeight: '42px',
+                  fontSize: '0.8rem',
+                  padding: '8px 6px',
+                  opacity: !boardInteractive || gameState.phase !== 'IDLE' || Boolean(activeTournamentMatch) ? 0.45 : 1,
+                }}
+              >
+                <Lightbulb size={15} color="var(--gold)" /> Hint
+              </button>
+              <button
+                onClick={() => {
+                  onOpenBoardSkins();
+                  setMobileMoreOpen(false);
+                }}
+                className="eos-pill-btn"
+                style={{ minHeight: '42px', fontSize: '0.8rem', padding: '8px 6px', color: 'var(--emerald-bright)' }}
+              >
+                <Palette size={15} /> Colors
+              </button>
+              <button
+                onClick={handleDeclareDraw}
+                disabled={isSpectator || !gameStarted || Boolean(gameState.result)}
+                className="eos-pill-btn"
+                style={{
+                  minHeight: '42px',
+                  fontSize: '0.8rem',
+                  padding: '8px 6px',
+                  color: pendingDrawOffer ? 'var(--gold)' : undefined,
+                  opacity: isSpectator || !gameStarted || Boolean(gameState.result) ? 0.45 : 1,
+                }}
+              >
+                <Handshake size={15} /> Draw
+              </button>
+              <button
+                onClick={handleResign}
+                disabled={isSpectator || !gameStarted || Boolean(gameState.result)}
+                className="eos-pill-btn"
+                style={{
+                  minHeight: '42px',
+                  fontSize: '0.8rem',
+                  padding: '8px 6px',
+                  color: confirmResign ? '#fca5a5' : undefined,
+                  opacity: isSpectator || !gameStarted || Boolean(gameState.result) ? 0.45 : 1,
+                }}
+              >
+                <Flag size={15} /> {confirmResign ? 'Confirm' : 'Resign'}
+              </button>
+              <button
+                onClick={() => {
+                  onToggleFocusMode();
+                  setMobileMoreOpen(false);
+                }}
+                className="eos-pill-btn"
+                style={{
+                  gridColumn: 'span 3',
+                  minHeight: '40px',
+                  fontSize: '0.8rem',
+                  color: focusMode ? 'var(--emerald-bright)' : undefined,
+                }}
+              >
+                {focusMode ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+                <span>{focusMode ? 'Show Bottom Navigation Bar' : 'Focus Mode (Hide Navigation Bars)'}</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Calm Minimal Sidebar Dock */}
@@ -2327,34 +2434,34 @@ export const PlayView: React.FC<PlayViewProps> = ({
               )}
             </div>
 
-            <div style={{ display: 'flex', gap: '4px' }}>
+            <div style={{ display: 'flex', gap: '5px' }}>
               <button
                 onClick={() => setSpotlightOpen((v) => !v)}
                 title="Piece Finder & Magnifier"
                 className="eos-pill-btn"
                 style={{
-                  width: '30px',
-                  height: '30px',
+                  width: '34px',
+                  height: '34px',
                   padding: 0,
                   color: spotlightOpen || highlightType ? 'var(--emerald-bright)' : undefined,
                   borderColor: spotlightOpen || highlightType ? 'var(--emerald-bright)' : undefined,
                 }}
               >
-                <Search size={13} />
+                <Search size={15} />
               </button>
               <button
                 onClick={handleToggleLandscape}
                 title={landscapeMode ? 'Exit Landscape View' : 'Mobile Landscape View (Bigger Board)'}
                 className="eos-pill-btn"
                 style={{
-                  padding: '0 7px',
-                  height: '30px',
-                  fontSize: '0.68rem',
+                  padding: '0 9px',
+                  height: '34px',
+                  fontSize: '0.76rem',
                   color: landscapeMode ? 'var(--emerald-bright)' : undefined,
                   borderColor: landscapeMode ? 'var(--emerald-bright)' : undefined,
                 }}
               >
-                <RotateCw size={12} />
+                <RotateCw size={14} />
                 <span className="eos-landscape-only-pill">{landscapeMode ? 'Portrait' : 'Wide'}</span>
               </button>
               <button
@@ -2362,47 +2469,47 @@ export const PlayView: React.FC<PlayViewProps> = ({
                 title="Toggle Focus Mode (Hide Nav)"
                 className="eos-pill-btn"
                 style={{
-                  width: '30px',
-                  height: '30px',
+                  width: '34px',
+                  height: '34px',
                   padding: 0,
                   color: focusMode ? 'var(--emerald-bright)' : undefined,
                   borderColor: focusMode ? 'var(--emerald-bright)' : undefined,
                 }}
               >
-                {focusMode ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+                {focusMode ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
               </button>
               <button
                 onClick={onOpenBoardSkins}
                 title="Board Skins & Sound"
                 className="eos-pill-btn"
-                style={{ width: '30px', height: '30px', padding: 0, color: 'var(--emerald-bright)' }}
+                style={{ width: '34px', height: '34px', padding: 0, color: 'var(--emerald-bright)' }}
               >
-                <Palette size={13} />
+                <Palette size={15} />
               </button>
               <button
                 onClick={() => setFlipped((f) => !f)}
                 title="Flip board (F)"
                 className="eos-pill-btn"
-                style={{ width: '30px', height: '30px', padding: 0 }}
+                style={{ width: '34px', height: '34px', padding: 0 }}
               >
-                <ArrowLeftRight size={13} />
+                <ArrowLeftRight size={15} />
               </button>
               <button
                 onClick={() => setMuted((m) => !m)}
                 title="Toggle sound"
                 className="eos-pill-btn"
-                style={{ width: '30px', height: '30px', padding: 0 }}
+                style={{ width: '34px', height: '34px', padding: 0 }}
               >
-                {muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+                {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
               </button>
               {!activeTournamentMatch && (
                 <button
                   onClick={() => startNewGame()}
                   title="Restart"
                   className="eos-pill-btn"
-                  style={{ width: '30px', height: '30px', padding: 0 }}
+                  style={{ width: '34px', height: '34px', padding: 0 }}
                 >
-                  <RotateCcw size={13} />
+                  <RotateCcw size={15} />
                 </button>
               )}
             </div>
@@ -2413,9 +2520,9 @@ export const PlayView: React.FC<PlayViewProps> = ({
             aria-live="polite"
             style={{
               background: 'var(--bg-elev)',
-              borderRadius: '10px',
-              padding: '9px 12px',
-              fontSize: '0.83rem',
+              borderRadius: '12px',
+              padding: '11px 14px',
+              fontSize: '0.88rem',
               fontWeight: 600,
               lineHeight: 1.4,
               display: 'flex',
@@ -2427,7 +2534,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
             <div style={{ minWidth: 0 }}>
               <div>{statusLine}</div>
               {previewMeta && !spotlightOpen && (
-                <div className="mono" style={{ fontSize: '0.69rem', color: 'var(--emerald-bright)', marginTop: '2px' }}>
+                <div className="mono" style={{ fontSize: '0.76rem', color: 'var(--emerald-bright)', marginTop: '3px' }}>
                   {previewMeta.def.code} · {previewMeta.def.name} ({previewMeta.def.stepLabel} step, {previewMeta.def.captureRange} rng)
                 </div>
               )}
@@ -2456,21 +2563,18 @@ export const PlayView: React.FC<PlayViewProps> = ({
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
               {agreementBanner}
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '6px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '8px' }}>
                 <button
                   onClick={handleEndTurnClick}
                   disabled={!boardInteractive || !canEndTurn(gameState)}
+                  className={boardInteractive && canEndTurn(gameState) ? 'eos-cta-primary' : 'eos-pill-btn'}
                   style={{
-                    padding: '9px 12px',
-                    borderRadius: '10px',
-                    border: 'none',
-                    background:
-                      boardInteractive && canEndTurn(gameState) ? 'var(--accent)' : 'var(--bg-elev)',
-                    color:
-                      boardInteractive && canEndTurn(gameState) ? '#fff' : 'var(--text-muted)',
-                    fontWeight: 700,
-                    fontSize: '0.85rem',
-                    opacity: boardInteractive && canEndTurn(gameState) ? 1 : 0.5,
+                    minHeight: '44px',
+                    padding: '10px 14px',
+                    borderRadius: '11px',
+                    fontWeight: 800,
+                    fontSize: '0.9rem',
+                    opacity: boardInteractive && canEndTurn(gameState) ? 1 : 0.52,
                   }}
                 >
                   End Turn
@@ -2480,26 +2584,28 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   disabled={!boardInteractive || gameState.phase !== 'IDLE' || Boolean(activeTournamentMatch)}
                   className="eos-pill-btn"
                   style={{
-                    padding: '9px 12px',
-                    fontSize: '0.8rem',
+                    minHeight: '44px',
+                    padding: '10px 14px',
+                    fontSize: '0.84rem',
                     opacity:
                       !boardInteractive || gameState.phase !== 'IDLE' || Boolean(activeTournamentMatch)
                         ? 0.45
                         : 1,
                   }}
                 >
-                  <Lightbulb size={14} color="var(--gold)" /> Hint
+                  <Lightbulb size={15} color="var(--gold)" /> Hint
                 </button>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '7px' }}>
                 <button
                   onClick={handleUndo}
                   disabled={isBotAnimating || gameState.history.length === 0 || Boolean(gameState.result) || Boolean(pendingUndoRequest)}
                   className="eos-pill-btn"
                   style={{
+                    minHeight: '40px',
                     padding: '8px 6px',
-                    fontSize: '0.78rem',
+                    fontSize: '0.82rem',
                     color: pendingUndoRequest ? 'var(--emerald-bright)' : undefined,
                     opacity:
                       isBotAnimating || gameState.history.length === 0 || Boolean(gameState.result) || Boolean(pendingUndoRequest)
@@ -2507,40 +2613,42 @@ export const PlayView: React.FC<PlayViewProps> = ({
                         : 1,
                   }}
                 >
-                  <Undo2 size={13} /> {pendingUndoRequest ? 'Pending' : 'Undo'}
+                  <Undo2 size={14} /> {pendingUndoRequest ? 'Pending' : 'Undo'}
                 </button>
                 <button
                   onClick={handleDeclareDraw}
                   disabled={!gameStarted || Boolean(gameState.result)}
                   className="eos-pill-btn"
                   style={{
+                    minHeight: '40px',
                     padding: '8px 6px',
-                    fontSize: '0.76rem',
+                    fontSize: '0.82rem',
                     color: pendingDrawOffer ? 'var(--gold)' : undefined,
                     opacity: !gameStarted || Boolean(gameState.result) ? 0.45 : 1,
                   }}
                 >
-                  <Handshake size={13} /> {pendingDrawOffer ? 'Offered' : 'Draw'}
+                  <Handshake size={14} /> {pendingDrawOffer ? 'Offered' : 'Draw'}
                 </button>
                 <button
                   onClick={handleResign}
                   disabled={!gameStarted || Boolean(gameState.result)}
                   className="eos-pill-btn"
                   style={{
+                    minHeight: '40px',
                     padding: '8px 6px',
-                    fontSize: '0.78rem',
+                    fontSize: '0.82rem',
                     color: confirmResign ? '#fca5a5' : undefined,
                     opacity: !gameStarted || Boolean(gameState.result) ? 0.45 : 1,
                   }}
                 >
-                  <Flag size={13} /> {confirmResign ? 'Confirm' : 'Resign'}
+                  <Flag size={14} /> {confirmResign ? 'Confirm' : 'Resign'}
                 </button>
               </div>
             </div>
           )}
 
           {/* Dock Tabs */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '4px', padding: '4px', borderRadius: '10px', background: 'var(--bg-elev)' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '4px', padding: '4px', borderRadius: '11px', background: 'var(--bg-elev)' }}>
             {(
               [
                 { id: 'moves', label: `Moves` },
@@ -2555,13 +2663,14 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id)}
                   style={{
-                    padding: '6px 4px',
+                    minHeight: '36px',
+                    padding: '7px 4px',
                     borderRadius: '8px',
                     border: 'none',
                     background: active ? 'var(--bg-card-hover)' : 'transparent',
                     color: active ? 'var(--text)' : 'var(--text-muted)',
-                    fontWeight: active ? 700 : 500,
-                    fontSize: '0.76rem',
+                    fontWeight: active ? 800 : 600,
+                    fontSize: '0.82rem',
                   }}
                 >
                   {tab.label}

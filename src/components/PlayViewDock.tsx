@@ -132,9 +132,9 @@ export const PlayViewDock: React.FC<PlayViewDockProps> = ({
                 onClick={() => onSetHistoryViewIndex(() => 0)}
                 disabled={historyViewIndex === 0}
                 className="eos-pill-btn"
-                style={{ padding: '5px', opacity: historyViewIndex === 0 ? 0.4 : 1 }}
+                style={{ minHeight: '36px', padding: '6px', opacity: historyViewIndex === 0 ? 0.4 : 1 }}
               >
-                <ChevronsLeft size={14} />
+                <ChevronsLeft size={16} />
               </button>
               <button
                 onClick={() =>
@@ -144,9 +144,9 @@ export const PlayViewDock: React.FC<PlayViewDockProps> = ({
                 }
                 disabled={historyViewIndex === 0}
                 className="eos-pill-btn"
-                style={{ padding: '5px', opacity: historyViewIndex === 0 ? 0.4 : 1 }}
+                style={{ minHeight: '36px', padding: '6px', opacity: historyViewIndex === 0 ? 0.4 : 1 }}
               >
-                <ChevronLeft size={14} />
+                <ChevronLeft size={16} />
               </button>
               <button
                 onClick={() =>
@@ -156,39 +156,39 @@ export const PlayViewDock: React.FC<PlayViewDockProps> = ({
                 }
                 disabled={!isReviewingHistory}
                 className="eos-pill-btn"
-                style={{ padding: '5px', opacity: !isReviewingHistory ? 0.4 : 1 }}
+                style={{ minHeight: '36px', padding: '6px', opacity: !isReviewingHistory ? 0.4 : 1 }}
               >
-                <ChevronRight size={14} />
+                <ChevronRight size={16} />
               </button>
               <button
                 onClick={() => onSetHistoryViewIndex(() => null)}
                 disabled={!isReviewingHistory}
                 className="eos-pill-btn"
-                style={{ padding: '5px', opacity: !isReviewingHistory ? 0.4 : 1 }}
+                style={{ minHeight: '36px', padding: '6px', opacity: !isReviewingHistory ? 0.4 : 1 }}
               >
-                <ChevronsRight size={14} />
+                <ChevronsRight size={16} />
               </button>
             </div>
           )}
 
           {moveRows.length === 0 ? (
-            <p style={{ margin: '18px 0', color: 'var(--text-muted)', fontSize: '0.84rem', textAlign: 'center' }}>
+            <p style={{ margin: '18px 0', color: 'var(--text-muted)', fontSize: '0.88rem', textAlign: 'center' }}>
               Darker side moves first.
             </p>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
               {moveRows.map((row) => (
                 <div
                   key={row.num}
                   className="mono"
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: '28px 1fr 1fr',
-                    gap: '6px',
-                    padding: '6px 8px',
-                    borderRadius: '8px',
+                    gridTemplateColumns: '32px 1fr 1fr',
+                    gap: '8px',
+                    padding: '8px 10px',
+                    borderRadius: '9px',
                     background: 'var(--bg-elev)',
-                    fontSize: '0.74rem',
+                    fontSize: '0.81rem',
                   }}
                 >
                   <span style={{ color: 'var(--text-muted)' }}>{row.num}.</span>

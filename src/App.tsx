@@ -904,11 +904,11 @@ export function App() {
   }, []);
 
   const navItems = [
-    { id: 'home', label: 'Home', mobileLabel: 'Home', icon: <Home size={18} /> },
-    { id: 'tournaments', label: 'Online', mobileLabel: 'Online', icon: <Globe size={18} /> },
-    { id: 'play', label: 'Play', mobileLabel: 'Play', icon: <Gamepad2 size={18} /> },
-    { id: 'learn', label: 'Learn', mobileLabel: 'Learn', icon: <BookOpen size={18} /> },
-    { id: 'stats', label: 'Profile', mobileLabel: 'Profile', icon: <BarChart3 size={18} /> },
+    { id: 'home', label: 'Home', mobileLabel: 'Home', icon: <Home size={20} /> },
+    { id: 'tournaments', label: 'Online', mobileLabel: 'Online', icon: <Globe size={20} /> },
+    { id: 'play', label: 'Play', mobileLabel: 'Play', icon: <Gamepad2 size={20} /> },
+    { id: 'learn', label: 'Learn', mobileLabel: 'Learn', icon: <BookOpen size={20} /> },
+    { id: 'stats', label: 'Profile', mobileLabel: 'Profile', icon: <BarChart3 size={20} /> },
   ] as const;
 
   return (
@@ -1195,21 +1195,22 @@ export function App() {
             <span style={{ fontWeight: 900, fontSize: '0.94rem' }}>EOS Chess</span>
           </button>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             {!isStandalone && (
               <button
                 onClick={handleOpenInstall}
                 aria-label="Install EOS App on Phone"
                 className="eos-pill-btn"
                 style={{
-                  padding: '6px 9px',
-                  fontSize: '0.72rem',
+                  minHeight: '36px',
+                  padding: '6px 11px',
+                  fontSize: '0.8rem',
                   color: 'var(--emerald-bright)',
                   borderColor: 'rgba(16,185,129,0.45)',
-                  gap: '4px',
+                  gap: '5px',
                 }}
               >
-                <Download size={13} />
+                <Download size={14} />
                 <span>App</span>
               </button>
             )}
@@ -1217,20 +1218,20 @@ export function App() {
               onClick={() => setSkinModalOpen(true)}
               aria-label="Board themes and sound"
               className="eos-pill-btn"
-              style={{ padding: '6px 9px', fontSize: '0.74rem' }}
+              style={{ minHeight: '36px', minWidth: '36px', padding: '6px 9px' }}
             >
-              <Palette size={14} color="var(--accent-bright)" />
+              <Palette size={16} color="var(--accent-bright)" />
             </button>
             <button
               onClick={() => setThemeModalOpen(true)}
               aria-label="Choose UI theme"
               className="eos-pill-btn"
-              style={{ padding: '6px 9px', fontSize: '0.74rem' }}
+              style={{ minHeight: '36px', minWidth: '36px', padding: '6px 9px' }}
             >
               {theme === 'light' ? (
-                <Sun size={14} color="var(--gold)" />
+                <Sun size={16} color="var(--gold)" />
               ) : (
-                <Moon size={14} color="var(--gold)" />
+                <Moon size={16} color="var(--gold)" />
               )}
             </button>
             {isGuest ? (
@@ -1513,12 +1514,14 @@ export function App() {
                   flexDirection: 'column',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  gap: '3px',
-                  padding: '5px 2px',
+                  gap: '4px',
+                  minHeight: '48px',
+                  padding: '6px 2px',
                   border: 'none',
-                  background: 'transparent',
-                  color: active ? 'var(--accent)' : 'var(--text-muted)',
-                  fontSize: '0.67rem',
+                  background: active ? 'var(--gold-soft)' : 'transparent',
+                  borderRadius: '12px',
+                  color: active ? 'var(--accent-hover)' : 'var(--text-muted)',
+                  fontSize: '0.74rem',
                   fontWeight: active ? 800 : 600,
                 }}
               >
