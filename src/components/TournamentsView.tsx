@@ -864,6 +864,7 @@ export const TournamentsView: React.FC<TournamentsViewProps> = ({
                     >
                       <UserAvatarBadge
                         name={room.hostName}
+                        userId={room.hostId}
                         avatarId={room.hostAvatarId}
                         isGuest={false}
                         size={36}
@@ -1234,6 +1235,7 @@ export const TournamentsView: React.FC<TournamentsViewProps> = ({
                       ) : (
                         <UserAvatarBadge
                           name={myPairing.opp.name}
+                          userId={myPairing.opp.id}
                           avatarId={myPairing.opp.avatarId}
                           isGuest={false}
                           size={34}
@@ -1480,7 +1482,7 @@ export const TournamentsView: React.FC<TournamentsViewProps> = ({
                                 {p.botId ? (
                                   <BotAvatar botId={p.botId} size={28} />
                                 ) : (
-                                  <UserAvatarBadge name={p.name} avatarId={p.avatarId} isGuest={false} size={28} />
+                                  <UserAvatarBadge name={p.name} userId={p.id} avatarId={p.avatarId} isGuest={false} size={28} />
                                 )}
                                 <button
                                   onClick={() => p.isHuman && onInspectPlayer(p.name)}

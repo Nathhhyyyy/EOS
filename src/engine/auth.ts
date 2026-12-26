@@ -85,6 +85,78 @@ export function computeEloDelta(
 const ACCOUNTS_KEY = 'eos_accounts_v1';
 const SESSION_KEY = 'eos_active_account_id_v1';
 const CUSTOM_AVATAR_PREFIX = 'eos_custom_avatar_v1_';
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const remoteAvatarCache = new Map<string, string | null>();
+const remoteAvatarListeners = new Map<string, Set<() => void>>();
+const pendingAvatarIds = new Set<string>();
+let pendingAvatarTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function seedRemoteAvatarCache(userId: string, avatarUrl: string | null) {
+  if (!userId) return;
+  remoteAvatarCache.set(userId, avatarUrl);
+  const subs = remoteAvatarListeners.get(userId);
+  if (subs) subs.forEach((fn) => fn());
+}
+
+export function getCachedRemoteAvatarUrl(userId?: string | null): string | null | undefined {
+  if (!userId) return undefined;
+  return remoteAvatarCache.get(userId);
+}
+
+export function subscribeRemoteAvatar(userId: string, onChange: () => void): () => void {
+  let set = remoteAvatarListeners.get(userId);
+  if (!set) {
+    set = new Set();
+    remoteAvatarListeners.set(userId, set);
+  }
+  set.add(onChange);
+
+  if (
+    isOnlineConfigured &&
+    supabase &&
+    UUID_REGEX.test(userId) &&
+    !remoteAvatarCache.has(userId) &&
+    !pendingAvatarIds.has(userId)
+  ) {
+    pendingAvatarIds.add(userId);
+    if (!pendingAvatarTimer) {
+      pendingAvatarTimer = setTimeout(async () => {
+        pendingAvatarTimer = null;
+        const batch = Array.from(pendingAvatarIds);
+        pendingAvatarIds.clear();
+        if (batch.length === 0 || !supabase) return;
+        const { data, error } = await supabase
+          .from('profiles')
+          .select('id, avatar_url')
+          .in('id', batch);
+        if (error) {
+          for (const id of batch) remoteAvatarCache.set(id, null);
+          return;
+        }
+        const seen = new Set<string>();
+        for (const row of data ?? []) {
+          const id = String(row.id);
+          const url = typeof row.avatar_url === 'string' && row.avatar_url ? row.avatar_url : null;
+          seen.add(id);
+          seedRemoteAvatarCache(id, url);
+        }
+        for (const id of batch) {
+          if (!seen.has(id)) {
+            seedRemoteAvatarCache(id, null);
+          }
+        }
+      }, 25);
+    }
+  }
+
+  return () => {
+    const s = remoteAvatarListeners.get(userId);
+    if (!s) return;
+    s.delete(onChange);
+    if (s.size === 0) remoteAvatarListeners.delete(userId);
+  };
+}
 
 export function getCustomAvatarUrl(userId?: string | null): string | null {
   if (!userId || typeof localStorage === 'undefined') return null;
@@ -114,11 +186,18 @@ export async function saveCustomAvatarAsync(
   isCloudUser: boolean
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   setCustomAvatarLocal(userId, dataUrl);
+  seedRemoteAvatarCache(userId, dataUrl);
   if (isCloudUser && isOnlineConfigured && supabase) {
-    const { error } = await supabase.auth.updateUser({
-      data: { avatar_url: dataUrl },
-    });
-    if (error) return { ok: false, error: error.message };
+    const { error: profErr } = await supabase
+      .from('profiles')
+      .update({ avatar_url: dataUrl })
+      .eq('id', userId);
+    if (profErr) return { ok: false, error: profErr.message };
+
+    // Keep auth metadata in sync too as a backup.
+    await supabase.auth
+      .updateUser({ data: { avatar_url: dataUrl } })
+      .catch(() => {});
   }
   return { ok: true };
 }
@@ -129,7 +208,7 @@ export async function compressAvatarFileAsync(file: File): Promise<string> {
     const objUrl = URL.createObjectURL(file);
     img.onload = () => {
       try {
-        const size = 160;
+        const size = 128;
         const canvas = document.createElement('canvas');
         canvas.width = size;
         canvas.height = size;
@@ -139,7 +218,7 @@ export async function compressAvatarFileAsync(file: File): Promise<string> {
         const sx = (img.width - minSide) / 2;
         const sy = (img.height - minSide) / 2;
         ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
-        const compressed = canvas.toDataURL('image/jpeg', 0.84);
+        const compressed = canvas.toDataURL('image/jpeg', 0.78);
         URL.revokeObjectURL(objUrl);
         resolve(compressed);
       } catch (err) {
@@ -176,7 +255,7 @@ function mapProfileRow(prof: Record<string, unknown>, email = ''): UserAccount {
     avatarUrl:
       typeof prof.avatar_url === 'string' && prof.avatar_url
         ? prof.avatar_url
-        : getCustomAvatarUrl(String(prof.id)),
+        : null,
     rating: Number(prof.rating ?? 1200),
     gamesPlayed: Number(prof.games_played ?? 0),
     wins: Number(prof.wins ?? 0),
@@ -274,13 +353,18 @@ export async function restoreSessionAsync(): Promise<UserAccount | null> {
     if (!prof) return null;
     const mapped = mapProfileRow(prof as Record<string, unknown>, user.email ?? '');
     const metaAvatar =
-      typeof user.user_metadata?.avatar_url === 'string'
+      typeof user.user_metadata?.avatar_url === 'string' && user.user_metadata.avatar_url
         ? user.user_metadata.avatar_url
         : null;
-    if (metaAvatar) {
-      setCustomAvatarLocal(mapped.id, metaAvatar);
+    if (!mapped.avatarUrl && metaAvatar) {
       mapped.avatarUrl = metaAvatar;
+      await supabase
+        .from('profiles')
+        .update({ avatar_url: metaAvatar })
+        .eq('id', mapped.id);
     }
+    setCustomAvatarLocal(mapped.id, mapped.avatarUrl ?? null);
+    seedRemoteAvatarCache(mapped.id, mapped.avatarUrl ?? null);
     return mapped;
   }
   return getActiveSessionAccount();
@@ -659,24 +743,29 @@ export async function fetchLeaderboardAsync(limit = 30): Promise<LeaderboardEntr
   if (isOnlineConfigured && supabase) {
     const { data, error } = await supabase
       .from('profiles')
-      .select('id, username, first_name, last_name, country, avatar_id, rating, games_played, wins, draws, losses')
+      .select('id, username, first_name, last_name, country, avatar_id, avatar_url, rating, games_played, wins, draws, losses')
       .order('rating', { ascending: false })
       .order('wins', { ascending: false })
       .limit(limit);
     if (!error && data) {
-      return data.map((r) => ({
-        id: String(r.id),
-        username: String(r.username),
-        firstName: String(r.first_name ?? ''),
-        lastName: String(r.last_name ?? ''),
-        country: String(r.country ?? 'Philippines'),
-        avatarId: Number(r.avatar_id ?? 0),
-        rating: Number(r.rating ?? 1200),
-        gamesPlayed: Number(r.games_played ?? 0),
-        wins: Number(r.wins ?? 0),
-        draws: Number(r.draws ?? 0),
-        losses: Number(r.losses ?? 0),
-      }));
+      return data.map((r) => {
+        const avatarUrl = typeof r.avatar_url === 'string' && r.avatar_url ? r.avatar_url : null;
+        seedRemoteAvatarCache(String(r.id), avatarUrl);
+        return {
+          id: String(r.id),
+          username: String(r.username),
+          firstName: String(r.first_name ?? ''),
+          lastName: String(r.last_name ?? ''),
+          country: String(r.country ?? 'Philippines'),
+          avatarId: Number(r.avatar_id ?? 0),
+          avatarUrl,
+          rating: Number(r.rating ?? 1200),
+          gamesPlayed: Number(r.games_played ?? 0),
+          wins: Number(r.wins ?? 0),
+          draws: Number(r.draws ?? 0),
+          losses: Number(r.losses ?? 0),
+        };
+      });
     }
   }
   return loadAccounts()
@@ -689,6 +778,7 @@ export async function fetchLeaderboardAsync(limit = 30): Promise<LeaderboardEntr
       lastName: a.lastName,
       country: a.country,
       avatarId: a.avatarId,
+      avatarUrl: a.avatarUrl ?? getCustomAvatarUrl(a.id),
       rating: a.rating,
       gamesPlayed: a.gamesPlayed,
       wins: a.wins,
@@ -707,9 +797,12 @@ export async function fetchPublicPlayerProfileAsync(
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key);
     const q = supabase
       .from('profiles')
-      .select('id, username, first_name, last_name, country, avatar_id, rating, games_played, wins, draws, losses');
+      .select('id, username, first_name, last_name, country, avatar_id, avatar_url, rating, games_played, wins, draws, losses');
     const { data } = await (isUuid ? q.eq('id', key) : q.ilike('username', key)).maybeSingle();
     if (!data) return { profile: null, recentMatches: [] };
+
+    const avatarUrl = typeof data.avatar_url === 'string' && data.avatar_url ? data.avatar_url : null;
+    seedRemoteAvatarCache(String(data.id), avatarUrl);
 
     const profile: LeaderboardEntry = {
       id: String(data.id),
@@ -718,6 +811,7 @@ export async function fetchPublicPlayerProfileAsync(
       lastName: String(data.last_name ?? ''),
       country: String(data.country ?? 'Philippines'),
       avatarId: Number(data.avatar_id ?? 0),
+      avatarUrl,
       rating: Number(data.rating ?? 1200),
       gamesPlayed: Number(data.games_played ?? 0),
       wins: Number(data.wins ?? 0),
@@ -740,6 +834,7 @@ export async function fetchPublicPlayerProfileAsync(
       lastName: localAcc.lastName,
       country: localAcc.country,
       avatarId: localAcc.avatarId,
+      avatarUrl: localAcc.avatarUrl ?? getCustomAvatarUrl(localAcc.id),
       rating: localAcc.rating,
       gamesPlayed: localAcc.gamesPlayed,
       wins: localAcc.wins,

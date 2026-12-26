@@ -101,7 +101,9 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
               <UserAvatarBadge
                 name={profile.username}
+                userId={profile.id}
                 avatarId={profile.avatarId}
+                avatarUrl={profile.avatarUrl}
                 isGuest={false}
                 size={48}
               />

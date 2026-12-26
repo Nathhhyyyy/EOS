@@ -8,6 +8,7 @@ create table if not exists public.profiles (
   last_name text default '',
   country text default 'Philippines',
   avatar_id int default 0,
+  avatar_url text default null,
   rating int default 1200,
   games_played int default 0,
   wins int default 0,
@@ -111,7 +112,7 @@ security definer
 set search_path = ''
 as $$
 begin
-  insert into public.profiles (id, username, first_name, last_name, country, avatar_id, rating)
+  insert into public.profiles (id, username, first_name, last_name, country, avatar_id, avatar_url, rating)
   values (
     new.id,
     coalesce(nullif(trim(new.raw_user_meta_data->>'username'), ''), 'player_' || left(new.id::text, 6)),
@@ -119,6 +120,7 @@ begin
     coalesce(new.raw_user_meta_data->>'last_name', ''),
     coalesce(nullif(new.raw_user_meta_data->>'country', ''), 'Philippines'),
     coalesce((new.raw_user_meta_data->>'avatar_id')::int, 0),
+    nullif(trim(coalesce(new.raw_user_meta_data->>'avatar_url', '')), ''),
     1200
   )
   on conflict (id) do nothing;

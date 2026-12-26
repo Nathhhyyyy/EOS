@@ -94,7 +94,9 @@ export const LeaderboardPanel: React.FC<LeaderboardPanelProps> = ({
                   </span>
                   <UserAvatarBadge
                     name={entry.username}
+                    userId={entry.id}
                     avatarId={entry.avatarId}
+                    avatarUrl={entry.avatarUrl}
                     isGuest={false}
                     size={30}
                   />

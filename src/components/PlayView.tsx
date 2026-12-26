@@ -97,6 +97,7 @@ interface PlayViewProps {
   playerRating: number;
   isGuest: boolean;
   avatarId: number;
+  avatarUrl?: string | null;
   selectedBotId: BotId;
   onChangeBotId: (botId: BotId) => void;
   kristelLevel: KristelLevel;
@@ -140,6 +141,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
   playerRating,
   isGuest,
   avatarId,
+  avatarUrl = null,
   selectedBotId,
   onChangeBotId,
   kristelLevel,
@@ -1600,8 +1602,21 @@ export const PlayView: React.FC<PlayViewProps> = ({
           ) : (
             <UserAvatarBadge
               name={displayName}
-              userId={isRemoteOpp || mode === 'local' ? undefined : playerId}
-              avatarId={isRemoteOpp ? 2 : avatarId}
+              userId={
+                mode === 'local'
+                  ? undefined
+                  : isSpectator
+                    ? isRed
+                      ? activeTournamentMatch?.redPlayerId
+                      : activeTournamentMatch?.bluePlayerId
+                    : isRemoteOpp
+                      ? activeTournamentMatch?.opponentId
+                      : playerId
+              }
+              avatarId={isRemoteOpp ? 0 : avatarId}
+              avatarUrl={
+                !isSpectator && !isRemoteOpp && mode !== 'local' ? avatarUrl : undefined
+              }
               isGuest={mode === 'local' ? true : isGuest && !isRemoteOpp}
               size={36}
             />

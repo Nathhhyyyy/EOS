@@ -1402,6 +1402,7 @@ export function App() {
                 playerRating={playerRating}
                 isGuest={isGuest}
                 avatarId={avatarId}
+                avatarUrl={avatarUrl}
                 selectedBotId={selectedBotId}
                 onChangeBotId={setSelectedBotId}
                 kristelLevel={kristelLevel}

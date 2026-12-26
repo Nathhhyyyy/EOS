@@ -1,5 +1,9 @@
-import React from 'react';
-import { getCustomAvatarUrl } from '../engine/auth';
+import React, { useEffect, useState } from 'react';
+import {
+  getCachedRemoteAvatarUrl,
+  getCustomAvatarUrl,
+  subscribeRemoteAvatar,
+} from '../engine/auth';
 import { BotId, getBotById } from '../engine/bots';
 
 const CUTE_CHARACTERS = [
@@ -69,7 +73,20 @@ export const UserAvatarBadge: React.FC<{
   isGuest?: boolean;
   size?: number;
 }> = ({ name, userId, avatarId = 0, avatarUrl, isGuest = false, size = 34 }) => {
-  const customSrc = avatarUrl ?? getCustomAvatarUrl(userId);
+  const [, setTick] = useState(0);
+
+  useEffect(() => {
+    if (!userId || avatarUrl !== undefined) return;
+    return subscribeRemoteAvatar(userId, () => setTick((n) => n + 1));
+  }, [userId, avatarUrl]);
+
+  const cachedRemote = userId ? getCachedRemoteAvatarUrl(userId) : undefined;
+  const customSrc =
+    avatarUrl !== undefined
+      ? avatarUrl
+      : cachedRemote !== undefined
+        ? cachedRemote
+        : getCustomAvatarUrl(userId);
 
   if (customSrc) {
     return (
