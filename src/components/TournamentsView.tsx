@@ -116,6 +116,9 @@ export const TournamentsView: React.FC<TournamentsViewProps> = ({
   const [selectedId, setSelectedId] = useState<string>(
     initialTournamentId ?? tournaments[0]?.id ?? ''
   );
+  const [tourneyDetailTab, setTourneyDetailTab] = useState<'overview' | 'standings' | 'chat'>(
+    'overview'
+  );
   const [showCreate, setShowCreate] = useState(false);
   const [showHostRoom, setShowHostRoom] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -283,15 +286,18 @@ export const TournamentsView: React.FC<TournamentsViewProps> = ({
           </span>
         </div>
 
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', width: '100%' }}>
           <div
             style={{
-              display: 'inline-flex',
-              gap: '3px',
+              display: 'grid',
+              gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+              gap: '4px',
               padding: '4px',
-              borderRadius: '11px',
+              borderRadius: '12px',
               background: 'var(--bg-elev)',
               border: '1px solid var(--border)',
+              flex: 1,
+              minWidth: '250px',
             }}
           >
             {(
@@ -299,17 +305,17 @@ export const TournamentsView: React.FC<TournamentsViewProps> = ({
                 {
                   id: 'rooms',
                   label: `1v1 (${openWaitingRooms.length + myActiveRooms.length + spectatableRooms.length})`,
-                  icon: <Swords size={13} />,
+                  icon: <Swords size={14} />,
                 },
                 {
                   id: 'tournaments',
-                  label: `Tourneys (${tournaments.length})`,
-                  icon: <Trophy size={13} />,
+                  label: `Tourney (${tournaments.length})`,
+                  icon: <Trophy size={14} />,
                 },
                 {
                   id: 'leaderboard',
-                  label: 'Rankings',
-                  icon: <Crown size={13} />,
+                  label: 'Ranks',
+                  icon: <Crown size={14} />,
                 },
               ] as const
             ).map((tab) => {
@@ -321,15 +327,17 @@ export const TournamentsView: React.FC<TournamentsViewProps> = ({
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
-                    gap: '7px',
+                    justifyContent: 'center',
+                    gap: '6px',
                     minHeight: '38px',
-                    padding: '7px 13px',
+                    padding: '7px 8px',
                     borderRadius: '9px',
                     border: 'none',
                     background: active ? 'var(--bg-card-hover)' : 'transparent',
                     color: active ? 'var(--text)' : 'var(--text-muted)',
                     fontWeight: active ? 800 : 600,
-                    fontSize: '0.86rem',
+                    fontSize: '0.8rem',
+                    whiteSpace: 'nowrap',
                   }}
                 >
                   <span style={{ color: active ? 'var(--emerald-bright)' : undefined, display: 'grid', placeItems: 'center' }}>
@@ -1007,8 +1015,40 @@ export const TournamentsView: React.FC<TournamentsViewProps> = ({
             </button>
           </div>
         ) : (
-          <div className="eos-home-grid">
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          <div className="eos-tourney-split">
+            {/* Compact horizontal switcher on phones (only shown if 2+ events exist, preventing duplicate card clutter) */}
+            {tournaments.length > 1 && (
+              <div className="eos-tourney-pills-mobile">
+                {tournaments.map((ev) => {
+                  const selected = activeEvent?.id === ev.id;
+                  return (
+                    <button
+                      key={ev.id}
+                      onClick={() => setSelectedId(ev.id)}
+                      className="eos-pill-btn"
+                      style={{
+                        padding: '8px 12px',
+                        minHeight: '38px',
+                        fontSize: '0.82rem',
+                        whiteSpace: 'nowrap',
+                        border: selected ? '1.5px solid var(--gold)' : '1px solid var(--border)',
+                        background: selected ? 'var(--gold-soft)' : 'var(--bg-elev)',
+                        color: selected ? 'var(--text)' : 'var(--text-muted)',
+                      }}
+                    >
+                      <span>{ev.title}</span>
+                      <span className="mono" style={{ fontSize: '0.7rem', color: 'var(--emerald-bright)' }}>
+                        {ev.status === 'active'
+                          ? `Rd ${ev.currentRound}/${ev.format === 'Knockout' ? Math.max(1, Math.ceil(Math.log2(Math.max(2, ev.participants.length)))) : ev.totalRounds}`
+                          : ev.status}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="eos-tourney-list-desktop">
               {tournaments.map((ev) => {
                 const selected = activeEvent?.id === ev.id;
                 const humanCount = ev.participants.filter((p) => p.isHuman).length;
@@ -1059,7 +1099,9 @@ export const TournamentsView: React.FC<TournamentsViewProps> = ({
                         flexShrink: 0,
                       }}
                     >
-                      {ev.status === 'active' ? `Rd ${ev.currentRound}/${ev.totalRounds}` : ev.status}
+                      {ev.status === 'active'
+                        ? `Rd ${ev.currentRound}/${ev.format === 'Knockout' ? Math.max(1, Math.ceil(Math.log2(Math.max(2, ev.participants.length)))) : ev.totalRounds}`
+                        : ev.status}
                     </span>
                   </div>
                 );
@@ -1080,8 +1122,11 @@ export const TournamentsView: React.FC<TournamentsViewProps> = ({
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                   <div>
                     <h2 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800 }}>{activeEvent.title}</h2>
-                    <div className="mono" style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-                      {activeEvent.format} · {activeEvent.timeLabel} · {activeEvent.totalRounds} rounds
+                    <div className="mono" style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: '3px' }}>
+                      {activeEvent.format} · {activeEvent.timeLabel} ·{' '}
+                      {activeEvent.format === 'Knockout'
+                        ? `${Math.max(1, Math.ceil(Math.log2(Math.max(2, activeEvent.participants.length))))} ${Math.max(1, Math.ceil(Math.log2(Math.max(2, activeEvent.participants.length)))) === 1 ? 'round' : 'rounds'}`
+                        : `${activeEvent.totalRounds} rounds`}
                     </div>
                   </div>
 
@@ -1239,201 +1284,259 @@ export const TournamentsView: React.FC<TournamentsViewProps> = ({
                 {activeEvent.status === 'completed' && standings[0] && (
                   <div
                     style={{
-                      padding: '12px',
-                      borderRadius: '11px',
+                      padding: '12px 14px',
+                      borderRadius: '12px',
                       background: 'var(--gold-soft)',
                       border: '1px solid rgba(235, 185, 56, 0.4)',
                       display: 'flex',
                       alignItems: 'center',
-                      gap: '9px',
-                      fontSize: '0.88rem',
+                      gap: '10px',
+                      fontSize: '0.9rem',
                     }}
                   >
                     <Crown size={18} color="var(--gold)" />
-                    <strong>Champion: {standings[0].name}</strong> ({standings[0].points} pts · TB {standings[0].buchholz ?? 0})
+                    <strong>Champion: {standings[0].name}</strong>
+                    <span className="mono" style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                      ({standings[0].points} pts)
+                    </span>
                   </div>
                 )}
 
-                {/* Knockout Bracket Tree */}
-                {activeEvent.format === 'Knockout' && activeEvent.status !== 'open' && (
-                  <KnockoutBracket
-                    event={activeEvent}
-                    participantMap={pMap}
-                    onInspectPlayer={onInspectPlayer}
-                  />
-                )}
-
-                {/* Standings with Buchholz tiebreakers */}
-                <div>
-                  <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '8px' }}>
-                    Standings ({standings.length}) · Pts / Buchholz TB
-                  </div>
-                  {standings.length === 0 ? (
-                    <div style={{ fontSize: '0.84rem', color: 'var(--text-muted)', padding: '8px 0' }}>
-                      No players joined yet.
-                    </div>
-                  ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                      {standings.map((p, idx) => {
-                        const isReady = activeEvent.readyPlayerIds?.includes(p.id);
-                        return (
-                          <div
-                            key={p.id}
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'space-between',
-                              gap: '10px',
-                              padding: '8px 10px',
-                              borderRadius: '10px',
-                              background: p.id === playerId ? 'rgba(56, 189, 248, 0.14)' : 'var(--bg-elev)',
-                              fontSize: '0.82rem',
-                            }}
-                          >
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '9px', minWidth: 0 }}>
-                              <span className="mono" style={{ width: '18px', fontWeight: 700, color: idx === 0 ? 'var(--gold)' : 'var(--text-muted)' }}>
-                                {idx + 1}
-                              </span>
-                              {p.botId ? (
-                                <BotAvatar botId={p.botId} size={24} />
-                              ) : (
-                                <UserAvatarBadge name={p.name} avatarId={p.avatarId} isGuest={false} size={24} />
-                              )}
-                              <button
-                                onClick={() => p.isHuman && onInspectPlayer(p.name)}
-                                style={{
-                                  background: 'transparent',
-                                  border: 'none',
-                                  color: 'inherit',
-                                  fontWeight: p.id === playerId ? 800 : 600,
-                                  padding: 0,
-                                  cursor: p.isHuman ? 'pointer' : 'default',
-                                }}
-                              >
-                                {p.name}
-                              </button>
-                              <span className="mono" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                                {p.rating}
-                              </span>
-                              {activeEvent.status === 'open' && isReady && (
-                                <span className="mono" style={{ fontSize: '0.66rem', color: 'var(--emerald-bright)' }}>
-                                  READY
-                                </span>
-                              )}
-                              {p.hadBye && (
-                                <span className="mono" style={{ fontSize: '0.64rem', color: 'var(--gold)' }}>
-                                  BYE
-                                </span>
-                              )}
-                            </div>
-
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                              <span className="mono" style={{ fontWeight: 800, color: 'var(--gold)' }}>
-                                {p.points} pts
-                              </span>
-                              <span className="mono" style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-                                TB {p.buchholz ?? 0}
-                              </span>
-                              {amTournamentHost && activeEvent.status === 'open' && p.id !== playerId && (
-                                <button
-                                  onClick={() => onUpdateTournament(removeTournamentParticipant(activeEvent, p.id))}
-                                  title="Remove player"
-                                  style={{ background: 'transparent', border: 'none', color: '#fca5a5', padding: '2px' }}
-                                >
-                                  <UserMinus size={13} />
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
+                {/* Clean Sub-Tabs inside Tournament Card (Matches | Standings | Chat) */}
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(3, 1fr)',
+                    gap: '4px',
+                    padding: '4px',
+                    borderRadius: '11px',
+                    background: 'var(--bg-elev)',
+                  }}
+                >
+                  {(
+                    [
+                      {
+                        id: 'overview',
+                        label: activeEvent.format === 'Knockout' ? 'Bracket & Matches' : 'Matches',
+                      },
+                      { id: 'standings', label: `Players (${standings.length})` },
+                      {
+                        id: 'chat',
+                        label: `Chat${activeEvent.chat?.length ? ` (${activeEvent.chat.length})` : ''}`,
+                      },
+                    ] as const
+                  ).map((sub) => {
+                    const active = tourneyDetailTab === sub.id;
+                    return (
+                      <button
+                        key={sub.id}
+                        onClick={() => setTourneyDetailTab(sub.id)}
+                        style={{
+                          minHeight: '36px',
+                          padding: '6px 8px',
+                          borderRadius: '8px',
+                          border: 'none',
+                          background: active ? 'var(--bg-card-hover)' : 'transparent',
+                          color: active ? 'var(--text)' : 'var(--text-muted)',
+                          fontWeight: active ? 800 : 600,
+                          fontSize: '0.8rem',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {sub.label}
+                      </button>
+                    );
+                  })}
                 </div>
 
-                {/* Round Pairings (with Spectate Live button!) */}
-                {currentRoundPairings.length > 0 && (
-                  <div>
-                    <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '7px' }}>
-                      Round {activeEvent.currentRound} Pairings
-                    </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                      {currentRoundPairings.map((pair) => {
-                        const redP = pMap.get(pair.redId);
-                        const blueP = pMap.get(pair.blueId);
-                        const canSpectate =
-                          pair.result === 'pending' &&
-                          redP?.isHuman &&
-                          blueP?.isHuman &&
-                          pair.redId !== playerId &&
-                          pair.blueId !== playerId;
-                        return (
-                          <div
-                            key={pair.id}
-                            className="mono"
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'space-between',
-                              padding: '7px 10px',
-                              borderRadius: '9px',
-                              background: 'var(--bg-elev)',
-                              fontSize: '0.75rem',
-                            }}
-                          >
-                            <span>
-                              <span style={{ color: '#fca5a5' }}>{redP?.name ?? '1st'}</span> vs{' '}
-                              <span style={{ color: '#93c5fd' }}>{blueP?.name ?? '2nd'}</span>
-                            </span>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                              {canSpectate && (
-                                <button
-                                  onClick={() =>
-                                    onStartTournamentMatch({
-                                      tournamentId: activeEvent.id,
-                                      tournamentTitle: activeEvent.title,
-                                      round: activeEvent.currentRound,
-                                      pairingId: pair.id,
-                                      matchId: pair.id,
-                                      opponentName: `${redP?.name} vs ${blueP?.name}`,
-                                      opponentRating: redP?.rating ?? 1200,
-                                      humanSide: 'red',
-                                      minutes: activeEvent.minutes,
-                                      increment: activeEvent.increment,
-                                      spectatorMode: true,
-                                      spectatorRedName: redP?.name,
-                                      spectatorBlueName: blueP?.name,
-                                    })
-                                  }
-                                  className="eos-pill-btn"
-                                  style={{ padding: '3px 8px', fontSize: '0.68rem', color: 'var(--emerald-bright)' }}
-                                >
-                                  <Eye size={11} /> Watch
-                                </button>
-                              )}
-                              <span style={{ color: pair.result === 'pending' ? 'var(--gold)' : 'var(--emerald-bright)' }}>
-                                {pair.result === 'pending' ? (
-                                  'Live'
-                                ) : (
-                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                                    <CheckCircle2 size={12} />
-                                    {pair.result === 'draw' ? '½-½' : pair.result === 'red' ? '1-0' : '0-1'}
+                {/* SUB-TAB 1: Bracket & Round Pairings */}
+                {tourneyDetailTab === 'overview' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                    {activeEvent.format === 'Knockout' && activeEvent.status !== 'open' && (
+                      <KnockoutBracket
+                        event={activeEvent}
+                        participantMap={pMap}
+                        onInspectPlayer={onInspectPlayer}
+                      />
+                    )}
+
+                    {currentRoundPairings.length > 0 ? (
+                      <div>
+                        <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '7px' }}>
+                          Round {activeEvent.currentRound} Pairings
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                          {currentRoundPairings.map((pair) => {
+                            const redP = pMap.get(pair.redId);
+                            const blueP = pMap.get(pair.blueId);
+                            const canSpectate =
+                              pair.result === 'pending' &&
+                              redP?.isHuman &&
+                              blueP?.isHuman &&
+                              pair.redId !== playerId &&
+                              pair.blueId !== playerId;
+                            return (
+                              <div
+                                key={pair.id}
+                                className="mono"
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  padding: '9px 12px',
+                                  borderRadius: '10px',
+                                  background: 'var(--bg-elev)',
+                                  fontSize: '0.8rem',
+                                }}
+                              >
+                                <span>
+                                  <span style={{ color: '#fca5a5' }}>{redP?.name ?? '1st'}</span> vs{' '}
+                                  <span style={{ color: '#93c5fd' }}>{blueP?.name ?? '2nd'}</span>
+                                </span>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                  {canSpectate && (
+                                    <button
+                                      onClick={() =>
+                                        onStartTournamentMatch({
+                                          tournamentId: activeEvent.id,
+                                          tournamentTitle: activeEvent.title,
+                                          round: activeEvent.currentRound,
+                                          pairingId: pair.id,
+                                          matchId: pair.id,
+                                          opponentName: `${redP?.name} vs ${blueP?.name}`,
+                                          opponentRating: redP?.rating ?? 1200,
+                                          humanSide: 'red',
+                                          minutes: activeEvent.minutes,
+                                          increment: activeEvent.increment,
+                                          spectatorMode: true,
+                                          spectatorRedName: redP?.name,
+                                          spectatorBlueName: blueP?.name,
+                                        })
+                                      }
+                                      className="eos-pill-btn"
+                                      style={{ padding: '4px 10px', fontSize: '0.74rem', color: 'var(--emerald-bright)' }}
+                                    >
+                                      <Eye size={12} /> Watch
+                                    </button>
+                                  )}
+                                  <span style={{ color: pair.result === 'pending' ? 'var(--gold)' : 'var(--emerald-bright)' }}>
+                                    {pair.result === 'pending' ? (
+                                      'Live'
+                                    ) : (
+                                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                        <CheckCircle2 size={13} />
+                                        {pair.result === 'draw' ? '½-½' : pair.result === 'red' ? '1-0' : '0-1'}
+                                      </span>
+                                    )}
                                   </span>
-                                )}
-                              </span>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : (
+                      activeEvent.status === 'open' && (
+                        <div style={{ fontSize: '0.84rem', color: 'var(--text-muted)', padding: '6px 2px' }}>
+                          {activeEvent.participants.length} player{activeEvent.participants.length === 1 ? '' : 's'} registered. Press <strong>Start</strong> when ready!
+                        </div>
+                      )
+                    )}
                   </div>
                 )}
 
-                {/* Tournament Lobby Chat */}
-                <div>
-                  <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '7px' }}>
-                    Tournament Chat
+                {/* SUB-TAB 2: Standings */}
+                {tourneyDetailTab === 'standings' && (
+                  <div>
+                    <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '8px' }}>
+                      Standings ({standings.length}) · Pts / Buchholz TB
+                    </div>
+                    {standings.length === 0 ? (
+                      <div style={{ fontSize: '0.86rem', color: 'var(--text-muted)', padding: '8px 0' }}>
+                        No players joined yet.
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                        {standings.map((p, idx) => {
+                          const isReady = activeEvent.readyPlayerIds?.includes(p.id);
+                          return (
+                            <div
+                              key={p.id}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: '10px',
+                                padding: '9px 12px',
+                                borderRadius: '11px',
+                                background: p.id === playerId ? 'rgba(56, 189, 248, 0.14)' : 'var(--bg-elev)',
+                                fontSize: '0.85rem',
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                                <span className="mono" style={{ width: '18px', fontWeight: 800, color: idx === 0 ? 'var(--gold)' : 'var(--text-muted)' }}>
+                                  {idx + 1}
+                                </span>
+                                {p.botId ? (
+                                  <BotAvatar botId={p.botId} size={28} />
+                                ) : (
+                                  <UserAvatarBadge name={p.name} avatarId={p.avatarId} isGuest={false} size={28} />
+                                )}
+                                <button
+                                  onClick={() => p.isHuman && onInspectPlayer(p.name)}
+                                  style={{
+                                    background: 'transparent',
+                                    border: 'none',
+                                    color: 'inherit',
+                                    fontWeight: p.id === playerId ? 800 : 600,
+                                    padding: 0,
+                                    cursor: p.isHuman ? 'pointer' : 'default',
+                                  }}
+                                >
+                                  {p.name}
+                                </button>
+                                <span className="mono" style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                                  {p.rating}
+                                </span>
+                                {activeEvent.status === 'open' && isReady && (
+                                  <span className="mono" style={{ fontSize: '0.68rem', color: 'var(--emerald-bright)' }}>
+                                    READY
+                                  </span>
+                                )}
+                                {p.hadBye && (
+                                  <span className="mono" style={{ fontSize: '0.66rem', color: 'var(--gold)' }}>
+                                    BYE
+                                  </span>
+                                )}
+                              </div>
+
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                <span className="mono" style={{ fontWeight: 800, color: 'var(--gold)' }}>
+                                  {p.points} pts
+                                </span>
+                                <span className="mono" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                                  TB {p.buchholz ?? 0}
+                                </span>
+                                {amTournamentHost && activeEvent.status === 'open' && p.id !== playerId && (
+                                  <button
+                                    onClick={() => onUpdateTournament(removeTournamentParticipant(activeEvent, p.id))}
+                                    title="Remove player"
+                                    style={{ background: 'transparent', border: 'none', color: '#fca5a5', padding: '4px' }}
+                                  >
+                                    <UserMinus size={14} />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
+                )}
+
+                {/* SUB-TAB 3: Tournament Lobby Chat */}
+                {tourneyDetailTab === 'chat' && (
                   <MatchChatPanel
                     messages={(activeEvent.chat ?? []).map((m) => ({
                       id: m.id,
@@ -1449,7 +1552,7 @@ export const TournamentsView: React.FC<TournamentsViewProps> = ({
                       )
                     }
                   />
-                </div>
+                )}
               </div>
             )}
           </div>

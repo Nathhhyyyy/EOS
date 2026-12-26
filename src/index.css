@@ -468,6 +468,26 @@ a {
   align-items: stretch;
 }
 
+.eos-tourney-split {
+  display: grid;
+  grid-template-columns: minmax(270px, 0.72fr) minmax(0, 1.28fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.eos-tourney-list-desktop {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.eos-tourney-pills-mobile {
+  display: none;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
 .eos-play-shell {
   max-width: 1220px;
   margin: 0 auto;
@@ -575,7 +595,7 @@ a {
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 7px 11px;
+    padding: calc(7px + env(safe-area-inset-top, 0px)) 11px 7px;
     background: var(--header-bg);
     backdrop-filter: blur(18px);
     -webkit-backdrop-filter: blur(18px);
@@ -618,7 +638,18 @@ a {
     z-index: 40;
   }
   .eos-main-wrap {
-    padding-bottom: 84px;
+    padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+  }
+  .eos-tourney-split {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .eos-tourney-list-desktop {
+    display: none !important;
+  }
+  .eos-tourney-pills-mobile {
+    display: flex !important;
   }
   .eos-bento-hero,
   .eos-bento-opponents,

@@ -13,36 +13,57 @@ export const KnockoutBracket: React.FC<KnockoutBracketProps> = ({
   participantMap,
   onInspectPlayer,
 }) => {
-  const rounds = Array.from({ length: event.totalRounds }, (_, i) => i + 1);
+  const bracketRoundsCount = Math.max(
+    1,
+    Math.ceil(Math.log2(Math.max(2, event.participants.length)))
+  );
+  const displayTotalRounds =
+    event.status === 'completed'
+      ? Math.max(1, Math.min(bracketRoundsCount, ...event.pairings.map((p) => p.round), 1))
+      : bracketRoundsCount;
+
+  const rounds = Array.from({ length: displayTotalRounds }, (_, i) => i + 1);
+
+  const getRoundLabel = (r: number, total: number) => {
+    if (r === total) return total === 1 ? 'Finals Match' : 'Finals';
+    if (r === total - 1) return 'Semifinals';
+    if (r === total - 2) return 'Quarterfinals';
+    return `Round ${r}`;
+  };
 
   return (
-    <div style={{ overflowX: 'auto', paddingBottom: '6px' }}>
-      <div style={{ display: 'flex', gap: '14px', minWidth: `${Math.max(1, rounds.length) * 205}px` }}>
+    <div style={{ overflowX: 'auto', paddingBottom: '4px' }}>
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns:
+            rounds.length === 1
+              ? '1fr'
+              : `repeat(${rounds.length}, minmax(185px, 1fr))`,
+          gap: '10px',
+        }}
+      >
         {rounds.map((r) => {
           const matches = event.pairings.filter((p) => p.round === r);
-          const roundLabel =
-            r === event.totalRounds
-              ? 'Finals'
-              : r === event.totalRounds - 1
-                ? 'Semifinals'
-                : `Round ${r}`;
+          const roundLabel = getRoundLabel(r, displayTotalRounds);
           return (
             <div
               key={r}
               style={{
-                flex: 1,
-                minWidth: '190px',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '10px',
+                gap: '8px',
               }}
             >
               <div
                 className="mono"
                 style={{
-                  fontSize: '0.7rem',
+                  fontSize: '0.74rem',
                   fontWeight: 800,
-                  color: r === event.currentRound ? 'var(--emerald-bright)' : 'var(--text-muted)',
+                  color:
+                    r === event.currentRound && event.status !== 'completed'
+                      ? 'var(--emerald-bright)'
+                      : 'var(--text-muted)',
                   textTransform: 'uppercase',
                   letterSpacing: '0.06em',
                 }}
@@ -54,9 +75,9 @@ export const KnockoutBracket: React.FC<KnockoutBracketProps> = ({
                 <div
                   style={{
                     padding: '12px',
-                    borderRadius: '10px',
+                    borderRadius: '11px',
                     border: '1px dashed var(--border)',
-                    fontSize: '0.74rem',
+                    fontSize: '0.8rem',
                     color: 'var(--text-muted)',
                   }}
                 >
@@ -70,7 +91,7 @@ export const KnockoutBracket: React.FC<KnockoutBracketProps> = ({
                     <div
                       key={m.id}
                       style={{
-                        borderRadius: '11px',
+                        borderRadius: '12px',
                         border: '1px solid var(--border-strong)',
                         background: 'var(--bg-elev)',
                         overflow: 'hidden',
@@ -87,18 +108,32 @@ export const KnockoutBracket: React.FC<KnockoutBracketProps> = ({
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'space-between',
-                            padding: '7px 10px',
+                            padding: '9px 12px',
                             borderTop: idx === 1 ? '1px solid var(--border)' : 'none',
                             background: slot.isWinner ? 'var(--emerald-soft)' : 'transparent',
                             cursor: slot.p?.isHuman ? 'pointer' : 'default',
-                            fontSize: '0.78rem',
+                            fontSize: '0.85rem',
                           }}
                         >
-                          <span style={{ fontWeight: slot.isWinner ? 800 : 600, display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-                            {slot.isWinner && <Crown size={12} color="var(--gold)" />}
+                          <span
+                            style={{
+                              fontWeight: slot.isWinner ? 800 : 600,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '6px',
+                            }}
+                          >
+                            {slot.isWinner && <Crown size={13} color="var(--gold)" />}
                             {slot.p?.name ?? slot.sideLabel}
                           </span>
-                          <span className="mono" style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                          <span
+                            className="mono"
+                            style={{
+                              fontSize: '0.73rem',
+                              fontWeight: 700,
+                              color: slot.isWinner ? 'var(--emerald-bright)' : 'var(--text-muted)',
+                            }}
+                          >
                             {m.result === 'pending'
                               ? 'Live'
                               : m.result === 'draw'

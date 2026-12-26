@@ -4,13 +4,13 @@ import { BotId, getBotById } from '../engine/bots';
 
 const CUTE_CHARACTERS = [
   {
-    name: 'Mochi Pup',
-    bg1: '#3b82f6',
-    bg2: '#1d4ed8',
-    fur: '#fde68a',
-    inner: '#f59e0b',
-    cheeks: '#fda4af',
-    kind: 'pup' as const,
+    name: 'Tala Cat',
+    bg1: '#8b5cf6',
+    bg2: '#6d28d9',
+    fur: '#fed7aa',
+    inner: '#fb923c',
+    cheeks: '#f472b6',
+    kind: 'cat' as const,
   },
   {
     name: 'Sky Bunny',
@@ -22,13 +22,13 @@ const CUTE_CHARACTERS = [
     kind: 'bunny' as const,
   },
   {
-    name: 'Tala Cat',
-    bg1: '#8b5cf6',
-    bg2: '#6d28d9',
-    fur: '#fed7aa',
-    inner: '#fb923c',
-    cheeks: '#f472b6',
-    kind: 'cat' as const,
+    name: 'Mochi Pup',
+    bg1: '#3b82f6',
+    bg2: '#1d4ed8',
+    fur: '#fde68a',
+    inner: '#f59e0b',
+    cheeks: '#fda4af',
+    kind: 'pup' as const,
   },
   {
     name: 'Panda Tactician',
@@ -61,14 +61,6 @@ const CUTE_CHARACTERS = [
 
 export const USER_AVATAR_COUNT = CUTE_CHARACTERS.length;
 
-function hashIdx(seed: string): number {
-  let h = 0;
-  for (let i = 0; i < seed.length; i++) {
-    h = (h * 31 + seed.charCodeAt(i)) >>> 0;
-  }
-  return h % CUTE_CHARACTERS.length;
-}
-
 export const UserAvatarBadge: React.FC<{
   name: string;
   userId?: string;
@@ -100,7 +92,7 @@ export const UserAvatarBadge: React.FC<{
     );
   }
 
-  const idx = isGuest ? hashIdx(name || 'guest') : Math.abs(avatarId) % CUTE_CHARACTERS.length;
+  const idx = isGuest ? 0 : Math.abs(avatarId) % CUTE_CHARACTERS.length;
   const char = CUTE_CHARACTERS[idx];
   const gradId = `cute-av-${idx}-${size}`;
 
